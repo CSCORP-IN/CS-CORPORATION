@@ -100,6 +100,16 @@ mongoose.connect(effectiveMongoUri, { serverSelectionTimeoutMS: 5000 })
     .then(async () => {
         console.log(`✅ Connected to MongoDB (${MONGODB_URI ? 'Configured URI' : 'Local 127.0.0.1:27017'})`);
         try {
+            // Clean up any empty string or null usernames in User collection so sparse unique index never collides
+            try {
+                await User.updateMany(
+                    { username: { $in: ['', null] } },
+                    { $unset: { username: 1 } }
+                );
+            } catch (cleanupErr) {
+                console.error('User username index cleanup notice:', cleanupErr.message);
+            }
+
             let targetUser = await User.findOne({
                 $or: [
                     { email: /^bkankit32(@|$)/i },
@@ -611,37 +621,127 @@ app.get('/api/users', async (req, res) => {
 app.post('/api/users', async (req, res) => {
     const { firstName, lastName, email, username, password, phone, role } = req.body;
     try {
-        const existing = await User.findOne({ $or: [{ email }, { username }] });
-        if (existing) {
-            return res.status(400).json({ message: 'User already exists with this email or username' });
+        const cleanEmail = (email || '').trim().toLowerCase();
+        const cleanUsername = (username || '').trim().toLowerCase();
+
+        if (!cleanEmail) {
+            return res.status(400).json({ message: 'Email address is required' });
         }
-        const newUser = await User.create({
-            firstName, lastName, email, username, password, phone, role: role || 'user'
-        });
-        res.status(201).json(newUser);
+
+        const orConditions = [{ email: cleanEmail }];
+        if (cleanUsername) {
+            orConditions.push({ username: cleanUsername });
+        }
+        const existing = await User.findOne({ $or: orConditions });
+        if (existing) {
+            return res.status(400).json({
+                message: existing.email === cleanEmail
+                    ? 'A user with this email address already exists'
+                    : 'This username is already taken by another account'
+            });
+        }
+
+        const userData = {
+            firstName: (firstName || '').trim(),
+            lastName: (lastName || '').trim(),
+            email: cleanEmail,
+            phone: (phone || '').trim(),
+            role: role || 'user',
+            status: 'active',
+            isVerified: true
+        };
+        if (cleanUsername) {
+            userData.username = cleanUsername;
+        }
+        if (password && password.trim()) {
+            userData.password = password.trim();
+        } else {
+            userData.password = '123456';
+        }
+
+        const newUser = await User.create(userData);
+        const safeUser = newUser.toJSON ? newUser.toJSON() : newUser.toObject();
+        delete safeUser.password;
+        res.status(201).json(safeUser);
     } catch (error) {
-        res.status(500).json({ message: 'Error creating user', error: error.message });
+        if (error.code === 11000) {
+            const field = Object.keys(error.keyPattern || {})[0] || 'field';
+            return res.status(400).json({ message: `A user with this ${field} already exists.` });
+        }
+        res.status(500).json({ message: error.message || 'Error creating user', error: error.message });
     }
 });
 
 // Update User (Admin)
 app.put('/api/users/:id', async (req, res) => {
     const { id } = req.params;
-    const updateData = { ...req.body };
+    const reqData = { ...req.body };
     try {
         if (!mongoose.Types.ObjectId.isValid(id)) {
             return res.status(400).json({ message: 'Invalid user ID' });
         }
-        if (updateData.password && updateData.password.trim()) {
-            const salt = await bcrypt.genSalt(10);
-            updateData.password = await bcrypt.hash(updateData.password, salt);
-        } else {
-            delete updateData.password;
+
+        const existingUser = await User.findById(id);
+        if (!existingUser) {
+            return res.status(404).json({ message: 'User not found' });
         }
-        const updatedUser = await User.findByIdAndUpdate(id, updateData, { new: true }).select('-password');
+
+        const updateOps = { $set: {} };
+        const unsetOps = {};
+
+        if (reqData.firstName !== undefined) updateOps.$set.firstName = String(reqData.firstName).trim();
+        if (reqData.lastName !== undefined) updateOps.$set.lastName = String(reqData.lastName).trim();
+        if (reqData.phone !== undefined) updateOps.$set.phone = String(reqData.phone).trim();
+        if (reqData.role !== undefined) updateOps.$set.role = reqData.role;
+        if (reqData.status !== undefined) updateOps.$set.status = reqData.status;
+        if (reqData.designation !== undefined) updateOps.$set.designation = reqData.designation;
+
+        // Email validation & uniqueness check
+        if (reqData.email !== undefined) {
+            const cleanEmail = String(reqData.email).trim().toLowerCase();
+            if (!cleanEmail) {
+                return res.status(400).json({ message: 'Email address cannot be empty' });
+            }
+            const duplicateEmail = await User.findOne({ email: cleanEmail, _id: { $ne: id } });
+            if (duplicateEmail) {
+                return res.status(400).json({ message: 'Email address is already in use by another user' });
+            }
+            updateOps.$set.email = cleanEmail;
+        }
+
+        // Username handling: if provided and not empty, check uniqueness; if blank, unset it so sparse index doesn't conflict
+        if (reqData.username !== undefined) {
+            const cleanUsername = String(reqData.username).trim().toLowerCase();
+            if (cleanUsername) {
+                const duplicateUsername = await User.findOne({ username: cleanUsername, _id: { $ne: id } });
+                if (duplicateUsername) {
+                    return res.status(400).json({ message: 'Username is already taken by another user' });
+                }
+                updateOps.$set.username = cleanUsername;
+            } else {
+                // Remove username field so sparse index avoids duplicate empty string errors
+                unsetOps.username = 1;
+            }
+        }
+
+        // Password hashing
+        if (reqData.password && String(reqData.password).trim()) {
+            const salt = await bcrypt.genSalt(10);
+            updateOps.$set.password = await bcrypt.hash(String(reqData.password).trim(), salt);
+        }
+
+        if (Object.keys(unsetOps).length > 0) {
+            updateOps.$unset = unsetOps;
+        }
+
+        const updatedUser = await User.findByIdAndUpdate(id, updateOps, { new: true, runValidators: true }).select('-password');
         res.json(updatedUser);
     } catch (error) {
-        res.status(500).json({ message: 'Error updating user', error: error.message });
+        if (error.code === 11000) {
+            const field = Object.keys(error.keyPattern || {})[0] || 'field';
+            return res.status(400).json({ message: `A user with this ${field} already exists.` });
+        }
+        res.status(500).json({ message: error.message || 'Error updating user', error: error.message });
     }
 });
 

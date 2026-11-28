@@ -7,8 +7,18 @@ const API_URL = `${API_BASE_URL}/api/articles`;
 export const useArticles = () => useContext(ArticleContext);
 
 export const ArticleProvider = ({ children }) => {
-    const [articles, setArticles] = useState([]);
-    const [loading, setLoading] = useState(true);
+    const [articles, setArticles] = useState(() => {
+        try {
+            const raw = localStorage.getItem('cache_articles');
+            return raw ? JSON.parse(raw) : [];
+        } catch { return []; }
+    });
+    const [loading, setLoading] = useState(() => {
+        try {
+            const raw = localStorage.getItem('cache_articles');
+            return !(raw && JSON.parse(raw).length > 0);
+        } catch { return true; }
+    });
 
     useEffect(() => {
         fetchArticles();
@@ -19,6 +29,9 @@ export const ArticleProvider = ({ children }) => {
             const response = await fetch(API_URL);
             const data = await response.json();
             setArticles(data);
+            try {
+                localStorage.setItem('cache_articles', JSON.stringify(data));
+            } catch { }
             setLoading(false);
         } catch (error) {
             console.error('Error fetching articles:', error);

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
-import { 
-    Wallet, FolderLock, FileText, BookOpen, GraduationCap, 
+import {
+    Wallet, FolderLock, FileText, BookOpen, GraduationCap,
     Layers, Plus, ArrowRight, ShieldCheck, TrendingUp, Sparkles,
     Calendar, CheckCircle2, AlertCircle, RefreshCw, Sliders, ChevronRight
 } from 'lucide-react';
@@ -11,17 +11,32 @@ import WorkspacePreferencesModal, { AVAILABLE_MODULES } from '../components/Work
 import './AppDashboard.css';
 
 const AppDashboard = () => {
-    const { user, logout } = useAuth();
-    const navigate = useNavigate();
-
-    const [loading, setLoading] = useState(true);
-    const [khataSummary, setKhataSummary] = useState(null);
-    const [lockerSummary, setLockerSummary] = useState(null);
-    const [profileStats, setProfileStats] = useState(null);
-    const [showPrefModal, setShowPrefModal] = useState(false);
+    const { user } = useAuth();
 
     const userKey = user?.email || user?.username || 'user';
     const currentMonth = new Date().toISOString().slice(0, 7);
+
+    // Instant local cache (Stale-While-Revalidate)
+    const [khataSummary, setKhataSummary] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_dash_khata_${userKey}`);
+            return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+    });
+    const [lockerSummary, setLockerSummary] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_dash_locker_${userKey}`);
+            return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+    });
+    const [profileStats, setProfileStats] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_dash_profile_${userKey}`);
+            return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+    });
+    const [loading, setLoading] = useState(() => !(khataSummary || lockerSummary || profileStats));
+    const [showPrefModal, setShowPrefModal] = useState(false);
 
     // Modules enabled for this user
     const userModules = Array.isArray(user?.enabledModules) ? user.enabledModules : [];
@@ -29,7 +44,10 @@ const AppDashboard = () => {
     const isModuleActive = (id) => showAll || userModules.includes(id);
 
     const loadDashboardData = async () => {
-        setLoading(true);
+        // Only trigger full loading spinner if there is no cached data yet
+        if (!khataSummary && !lockerSummary && !profileStats) {
+            setLoading(true);
+        }
         try {
             // 1. Fetch KhataKit summary if module active
             if (isModuleActive('khatakit')) {
@@ -38,7 +56,11 @@ const AppDashboard = () => {
                 });
                 if (khataRes.ok) {
                     const kData = await khataRes.json();
-                    setKhataSummary(kData.summary || null);
+                    const summ = kData.summary || null;
+                    setKhataSummary(summ);
+                    if (summ) {
+                        try { localStorage.setItem(`cache_dash_khata_${userKey}`, JSON.stringify(summ)); } catch { }
+                    }
                 }
             }
 
@@ -49,7 +71,11 @@ const AppDashboard = () => {
                 });
                 if (lockRes.ok) {
                     const lData = await lockRes.json();
-                    setLockerSummary(lData.stats || null);
+                    const lStats = lData.stats || null;
+                    setLockerSummary(lStats);
+                    if (lStats) {
+                        try { localStorage.setItem(`cache_dash_locker_${userKey}`, JSON.stringify(lStats)); } catch { }
+                    }
                 }
             }
 
@@ -58,7 +84,11 @@ const AppDashboard = () => {
                 const profRes = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`);
                 if (profRes.ok) {
                     const pData = await profRes.json();
-                    setProfileStats(pData.stats || null);
+                    const pStats = pData.stats || null;
+                    setProfileStats(pStats);
+                    if (pStats) {
+                        try { localStorage.setItem(`cache_dash_profile_${userKey}`, JSON.stringify(pStats)); } catch { }
+                    }
                 }
             }
         } catch (e) {

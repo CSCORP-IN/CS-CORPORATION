@@ -114,8 +114,17 @@ const KhataKit = () => {
     const [fixedCategoryFilter, setFixedCategoryFilter] = useState('all');
     const [investmentAssetFilter, setInvestmentAssetFilter] = useState('all');
 
-    const [data, setData] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const [data, setData] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_khatakit_${userKey}_${getCurrentYearMonth()}`);
+            return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+    });
+    const [loading, setLoading] = useState(() => {
+        try {
+            return !localStorage.getItem(`cache_khatakit_${userKey}_${getCurrentYearMonth()}`);
+        } catch { return true; }
+    });
     const [toast, setToast] = useState(null);
     const [inlineAmounts, setInlineAmounts] = useState({});
 
@@ -255,6 +264,9 @@ const KhataKit = () => {
         try {
             const res = await khataFetch(`?month=${encodeURIComponent(monthToLoad)}`);
             setData(res);
+            try {
+                localStorage.setItem(`cache_khatakit_${userKey}_${monthToLoad}`, JSON.stringify(res));
+            } catch {}
             const amtMap = {};
             if (Array.isArray(res.checklist)) {
                 res.checklist.forEach(item => {

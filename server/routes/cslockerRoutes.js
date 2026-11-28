@@ -672,9 +672,12 @@ async function streamDocumentFile(req, res, dispositionMode = 'inline') {
             res.setHeader('Content-Length', String(docRecord.file_size));
         }
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Type');
+
+        const cleanAsciiFilename = safeDownloadName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
         res.setHeader(
             'Content-Disposition',
-            `${dispositionMode}; filename="${encodeURIComponent(safeDownloadName)}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName)}`
+            `${dispositionMode}; filename="${cleanAsciiFilename}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName)}`
         );
 
         if (docRecord.storage_backend === 'gridfs' && docRecord.gridfs_file_id && isMongoConnected()) {

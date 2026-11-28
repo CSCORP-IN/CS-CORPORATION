@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import {
     FolderLock, Upload, Search, FileText, Image as ImageIcon, FileSpreadsheet,
     FileArchive, FileCode, File, Download, Eye, Trash2, Edit3, Star,
-    X, Calendar, ChevronLeft, ChevronRight, User, Settings, Plus, Tag
+    X, Calendar, ChevronLeft, ChevronRight, User, Settings, Plus, Tag,
+    ExternalLink, Loader2
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
@@ -150,6 +151,66 @@ const CSLocker = () => {
         return `${base}?user_id=${encodeURIComponent(userKey)}`;
     }, [userKey]);
 
+    const [downloadingId, setDownloadingId] = useState(null);
+
+    const handleDownloadFile = async (doc, e) => {
+        if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        if (!doc) return;
+
+        setDownloadingId(doc.id);
+        const filename = doc.original_filename || `${doc.title}.${doc.file_extension || 'pdf'}`;
+        const downloadUrl = getDirectFileUrl(doc.id, 'download');
+
+        try {
+            // Check for Android native bridge download support
+            if (typeof window !== 'undefined' && window.AndroidAuthBridge && typeof window.AndroidAuthBridge.downloadFile === 'function') {
+                window.AndroidAuthBridge.downloadFile(downloadUrl, filename);
+                setDownloadingId(null);
+                return;
+            }
+
+            // Fetch file as Blob to guarantee same-origin download on all mobile & desktop browsers
+            const res = await fetch(downloadUrl, {
+                headers: {
+                    'X-User-Id': userKey
+                }
+            });
+
+            if (!res.ok) {
+                throw new Error(`Download request returned HTTP ${res.status}`);
+            }
+
+            const blob = await res.blob();
+            const blobUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            setTimeout(() => {
+                window.URL.revokeObjectURL(blobUrl);
+            }, 10000);
+        } catch (err) {
+            console.warn('Blob download failed, falling back to direct navigation/window:', err);
+            // Direct window / tab download fallback
+            const fallbackLink = document.createElement('a');
+            fallbackLink.href = downloadUrl;
+            fallbackLink.target = '_blank';
+            fallbackLink.rel = 'noopener noreferrer';
+            fallbackLink.download = filename;
+            document.body.appendChild(fallbackLink);
+            fallbackLink.click();
+            document.body.removeChild(fallbackLink);
+        } finally {
+            setDownloadingId(null);
+        }
+    };
+
     // Filter & Search States
     const [searchQuery, setSearchQuery] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -159,15 +220,26 @@ const CSLocker = () => {
     const [sortBy, setSortBy] = useState('newest');
     const [page, setPage] = useState(1);
 
-    // Data States
-    const [documents, setDocuments] = useState([]);
-    const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 12, total_pages: 1 });
-    const [stats, setStats] = useState({
-        total_documents: 0,
-        starred_count: 0,
-        category_counts: {}
+    // Data States - Stale-While-Revalidate caching
+    const [documents, setDocuments] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_cslocker_docs_${userKey}`);
+            return raw ? JSON.parse(raw) : [];
+        } catch { return []; }
     });
-    const [loading, setLoading] = useState(true);
+    const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 12, total_pages: 1 });
+    const [stats, setStats] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_cslocker_stats_${userKey}`);
+            return raw ? JSON.parse(raw) : { total_documents: 0, starred_count: 0, category_counts: {} };
+        } catch { return { total_documents: 0, starred_count: 0, category_counts: {} }; }
+    });
+    const [loading, setLoading] = useState(() => {
+        try {
+            const raw = localStorage.getItem(`cache_cslocker_docs_${userKey}`);
+            return !(raw && JSON.parse(raw).length > 0);
+        } catch { return true; }
+    });
     const [toast, setToast] = useState(null);
 
     // Modals State
@@ -255,13 +327,23 @@ const CSLocker = () => {
             params.set('limit', '12');
 
             const res = await lockerFetch(`/documents?${params.toString()}`);
-            setDocuments(res.documents || []);
-            setPagination(res.pagination || { total: 0, page: 1, limit: 12, total_pages: 1 });
-            setStats(res.stats || {
+            const docs = res.documents || [];
+            const st = res.stats || {
                 total_documents: 0,
                 starred_count: 0,
                 category_counts: {}
-            });
+            };
+            setDocuments(docs);
+            setPagination(res.pagination || { total: 0, page: 1, limit: 12, total_pages: 1 });
+            setStats(st);
+
+            // Cache default view
+            if (!debouncedQuery && selectedCategory === 'all' && selectedFileType === 'all' && !starredOnly && page === 1) {
+                try {
+                    localStorage.setItem(`cache_cslocker_docs_${userKey}`, JSON.stringify(docs));
+                    localStorage.setItem(`cache_cslocker_stats_${userKey}`, JSON.stringify(st));
+                } catch { }
+            }
         } catch (err) {
             console.error('CSLocker load error:', err);
             showToast('Error loading documents: ' + err.message);
@@ -781,14 +863,25 @@ const CSLocker = () => {
                                     >
                                         <Eye size={14} /> {doc.is_previewable ? 'View' : 'Open'}
                                     </button>
-                                    <a
-                                        href={getDirectFileUrl(doc.id, 'download')}
-                                        download={doc.original_filename}
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleDownloadFile(doc, e)}
+                                        disabled={downloadingId === doc.id}
                                         className="csl-btn csl-btn-primary csl-btn-sm"
-                                        style={{ textDecoration: 'none' }}
+                                        title="Download File"
                                     >
-                                        <Download size={14} /> Download
-                                    </a>
+                                        {downloadingId === doc.id ? (
+                                            <>
+                                                <Loader2 size={14} className="csl-spin" />
+                                                <span>Downloading...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Download size={14} />
+                                                <span>Download</span>
+                                            </>
+                                        )}
+                                    </button>
                                     <button
                                         type="button"
                                         className="csl-icon-btn"
@@ -1020,11 +1113,49 @@ const CSLocker = () => {
 
                                 <div className="csl-preview-box">
                                     {previewDoc.preview_kind === 'pdf' && (
-                                        <iframe
-                                            src={getDirectFileUrl(previewDoc.id, 'preview')}
-                                            title={previewDoc.title}
-                                            className="csl-pdf-frame"
-                                        />
+                                        <div className="csl-pdf-container">
+                                            <div className="csl-pdf-mobile-bar">
+                                                <div className="csl-pdf-bar-title">
+                                                    <FileText size={16} style={{ color: '#ef4444' }} />
+                                                    <span>PDF Document • {formatBytes(previewDoc.file_size)}</span>
+                                                </div>
+                                                <div className="csl-pdf-bar-actions">
+                                                    <a
+                                                        href={getDirectFileUrl(previewDoc.id, 'preview')}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="csl-btn csl-btn-secondary csl-btn-sm"
+                                                        title="Open PDF in device native viewer"
+                                                    >
+                                                        <ExternalLink size={13} /> Open Fullscreen
+                                                    </a>
+                                                </div>
+                                            </div>
+                                            <object
+                                                data={getDirectFileUrl(previewDoc.id, 'preview')}
+                                                type="application/pdf"
+                                                className="csl-pdf-frame"
+                                            >
+                                                <iframe
+                                                    src={getDirectFileUrl(previewDoc.id, 'preview')}
+                                                    title={previewDoc.title}
+                                                    className="csl-pdf-frame"
+                                                >
+                                                    <div className="csl-pdf-fallback">
+                                                        <FileText size={36} style={{ color: '#ef4444' }} />
+                                                        <p>Inline PDF preview is not supported on this mobile device.</p>
+                                                        <a
+                                                            href={getDirectFileUrl(previewDoc.id, 'preview')}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="csl-btn csl-btn-primary csl-btn-sm"
+                                                        >
+                                                            <ExternalLink size={14} /> Open in PDF Viewer
+                                                        </a>
+                                                    </div>
+                                                </iframe>
+                                            </object>
+                                        </div>
                                     )}
 
                                     {previewDoc.preview_kind === 'image' && (
@@ -1062,14 +1193,24 @@ const CSLocker = () => {
                                     >
                                         <Edit3 size={14} /> Edit Info
                                     </button>
-                                    <a
-                                        href={getDirectFileUrl(previewDoc.id, 'download')}
-                                        download={previewDoc.original_filename}
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDownloadFile(previewDoc)}
+                                        disabled={downloadingId === previewDoc.id}
                                         className="csl-btn csl-btn-primary"
-                                        style={{ textDecoration: 'none' }}
                                     >
-                                        <Download size={14} /> Download File
-                                    </a>
+                                        {downloadingId === previewDoc.id ? (
+                                            <>
+                                                <Loader2 size={14} className="csl-spin" />
+                                                <span>Downloading...</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Download size={14} />
+                                                <span>Download File</span>
+                                            </>
+                                        )}
+                                    </button>
                                 </div>
                             </div>
                         </div>

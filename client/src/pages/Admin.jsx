@@ -149,24 +149,38 @@ const Admin = () => {
 
     const handleUserSubmit = async (e) => {
         e.preventDefault();
+        const targetId = editingUser ? (editingUser._id || editingUser.id) : null;
         const url = editingUser
-            ? `${API_BASE_URL}/api/users/${editingUser._id}`
+            ? `${API_BASE_URL}/api/users/${targetId}`
             : `${API_BASE_URL}/api/users`;
         const method = editingUser ? 'PUT' : 'POST';
+
+        const payload = {
+            firstName: (userFormData.firstName || '').trim(),
+            lastName: (userFormData.lastName || '').trim(),
+            email: (userFormData.email || '').trim(),
+            username: (userFormData.username || '').trim(),
+            phone: (userFormData.phone || '').trim(),
+            role: userFormData.role || 'user'
+        };
+
+        if (userFormData.password && userFormData.password.trim()) {
+            payload.password = userFormData.password.trim();
+        }
 
         try {
             const response = await fetch(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(userFormData)
+                body: JSON.stringify(payload)
             });
 
             if (response.ok) {
                 fetchUsers();
                 handleCloseModal();
             } else {
-                const errorData = await response.json();
-                alert(errorData.message || 'Error saving user');
+                const errorData = await response.json().catch(() => ({}));
+                alert(errorData.message || errorData.error || 'Error saving user');
             }
         } catch (error) {
             console.error('Error saving user:', error);
