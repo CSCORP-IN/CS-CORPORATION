@@ -1,0 +1,22 @@
+{
+  "name": "cs-corporation-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "server/server.js",
+  "scripts": {
+    "build": "npm --prefix client install --include=dev && npm --prefix client run build",
+    "start": "node server/server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^17.2.4",
+    "express": "^5.2.1",
+    "mongoose": "^9.1.6",
+    "multer": "^2.0.2"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

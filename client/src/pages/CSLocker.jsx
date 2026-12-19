@@ -67,7 +67,7 @@ function getLockerCandidates(subpath = '') {
     } else {
         bases.push(API_BASE_URL);
     }
-    return [...new Set(bases)].map(b => `${b}/cslocker${subpath}`);
+    return [...new Set(bases)].map(b => `${b}/api/cslocker${subpath}`);
 }
 
 async function lockerFetchWithUser(userKey, subpath = '', options = {}) {

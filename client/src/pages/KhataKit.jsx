@@ -57,7 +57,7 @@ function getKhataKitCandidates(subpath = '') {
     } else {
         bases.push(API_BASE_URL);
     }
-    return [...new Set(bases)].map(b => `${b}/khatakit${subpath}`);
+    return [...new Set(bases)].map(b => `${b}/api/khatakit${subpath}`);
 }
 
 async function khataFetchWithUser(userKey, subpath = '', options = {}) {

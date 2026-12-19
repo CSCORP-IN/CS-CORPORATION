@@ -16,6 +16,10 @@ import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
 import { sendOTPEmail, sendPasswordResetOTPEmail, sendContactEmail, sendEnquiryEmail } from './utils/emailService.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.join(__dirname, '.env') });
 dotenv.config();
 
 // Ensure reliable Atlas DNS resolution
@@ -23,8 +27,15 @@ try {
     dns.setServers(['8.8.8.8', '1.1.1.1']);
 } catch (e) {}
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const CLIENT_DIST_DIR = path.resolve(__dirname, '..', 'client', 'dist');
+const CLIENT_INDEX_HTML = path.join(CLIENT_DIST_DIR, 'index.html');
+
+const isBrowserNavigation = (req) =>
+    req.method === 'GET' &&
+    !req.headers['x-user-id'] &&
+    typeof req.headers.accept === 'string' &&
+    req.headers.accept.includes('text/html') &&
+    !req.headers.accept.startsWith('application/json');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -66,14 +77,44 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json());
 
-// Health check and status endpoints for Render deployment & uptime monitoring
-app.get(['/', '/health', '/api/health'], (req, res) => {
+// Health check and status endpoints for deployment & uptime monitoring
+app.get(['/health', '/api/health'], (req, res) => {
     res.status(200).json({
         status: 'ok',
         service: 'Chaudhary & Sons API',
         uptime: process.uptime(),
         timestamp: new Date().toISOString()
     });
+});
+
+// Serve built React SPA assets when running as a unified full-stack app
+if (existsSync(CLIENT_DIST_DIR)) {
+    app.use(express.static(CLIENT_DIST_DIR));
+}
+
+// Preserve JSON status on '/' for API/health checks, while serving React SPA for browsers
+app.get('/', (req, res) => {
+    if (existsSync(CLIENT_INDEX_HTML) && isBrowserNavigation(req)) {
+        return res.sendFile(CLIENT_INDEX_HTML);
+    }
+    return res.status(200).json({
+        status: 'ok',
+        service: 'Chaudhary & Sons API',
+        uptime: process.uptime(),
+        timestamp: new Date().toISOString()
+    });
+});
+
+// Prevent browser page navigations to SPA routes from colliding with legacy non-/api aliases
+app.use((req, res, next) => {
+    if (
+        existsSync(CLIENT_INDEX_HTML) &&
+        isBrowserNavigation(req) &&
+        ['/thankyou', '/khatakit', '/cslocker'].includes(req.path)
+    ) {
+        return res.sendFile(CLIENT_INDEX_HTML);
+    }
+    return next();
 });
 
 // Logging middleware
@@ -1229,6 +1270,21 @@ app.use(['/api/khatakit', '/khatakit'], khatakitRoutes);
 // CS LOCKER CENTRALIZED DOCUMENT MANAGEMENT API (/cslocker & /api/cslocker)
 // ==========================================================
 app.use(['/api/cslocker', '/cslocker'], cslockerRoutes);
+
+// ==========================================================
+// SPA FALLBACK (Serve React index.html for client-side routes)
+// ==========================================================
+app.use((req, res, next) => {
+    if (
+        req.method === 'GET' &&
+        !req.path.startsWith('/api') &&
+        !req.path.startsWith('/uploads') &&
+        existsSync(CLIENT_INDEX_HTML)
+    ) {
+        return res.sendFile(CLIENT_INDEX_HTML);
+    }
+    return next();
+});
 
 app.listen(PORT, () => {
     console.log(`✅ Server successfully started and running on port ${PORT}`);
