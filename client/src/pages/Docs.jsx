@@ -5,7 +5,7 @@ import {
     BookOpen, Search, X, ChevronRight, ChevronDown, CheckCircle2, 
     Copy, Check, ArrowLeft, ArrowRight, ExternalLink, Sparkles, 
     FileCode, Server, Terminal, Shield, Cpu, Layers, Menu, CornerDownRight,
-    Languages, Globe, Lock, LogIn, UserPlus, Zap, ShieldCheck, Database
+    Languages, Globe, Lock, LogIn, UserPlus, Zap, ShieldCheck, Database, Smartphone
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { docsToc, docsPages } from '../data/docsData';
@@ -122,6 +122,7 @@ const sectionIcons = {
     'sectionPart7': FileCode,
     'sectionPart8': Zap,
     'sectionPart9': Database,
+    'sectionPart10': Smartphone,
     'default': BookOpen
 };
 
@@ -150,15 +151,10 @@ const Docs = () => {
 
     const [expandedSections, setExpandedSections] = useState(() => {
         const hash = window.location.hash.replace('#', '');
-        const initial = {
-            'sectionPart1': false,
-            'sectionPart2': false,
-            'sectionPart3': false,
-            'sectionPart4': false,
-            'sectionPart5': false,
-            'sectionPart6': false,
-            'sectionPart7': false
-        };
+        const initial = {};
+        docsToc.forEach(sec => {
+            initial[sec.id] = false;
+        });
         if (hash) {
             docsToc.forEach(sec => {
                 if (sec.items.some(item => item.id === hash)) {
@@ -716,7 +712,7 @@ const Docs = () => {
                                         <div className="docs-paywall-perks-grid">
                                             <div className="paywall-perk-item">
                                                 <CheckCircle2 size={16} className="perk-icon" />
-                                                <span>{language === 'hi' ? '43+ Complete Architecture Guides' : '43+ Complete Technical Blueprints'}</span>
+                                                <span>{language === 'hi' ? `${flatPageList.length}+ Complete Architecture Guides` : `${flatPageList.length}+ Complete Technical Blueprints`}</span>
                                             </div>
                                             <div className="paywall-perk-item">
                                                 <CheckCircle2 size={16} className="perk-icon" />

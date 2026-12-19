@@ -941,9 +941,26 @@
 }
 
 .docs-article-body .ibm-callout-content p {
-    margin: 0;
+    margin: 0 0 8px 0;
     font-size: 0.9rem;
     color: #9a3412;
+}
+
+.docs-article-body .ibm-callout-content p:last-child {
+    margin-bottom: 0;
+}
+
+.docs-article-body .ibm-callout-content ul,
+.docs-article-body .ibm-callout-content ol {
+    margin: 6px 0 0 0;
+    padding-left: 1.4rem;
+    color: #9a3412;
+}
+
+.docs-article-body .ibm-callout-content li {
+    font-size: 0.9rem;
+    color: #9a3412;
+    margin-bottom: 5px;
 }
 
 .docs-article-body .ibm-callout.ibm-danger {
@@ -955,7 +972,10 @@
     color: #be123c;
 }
 
-.docs-article-body .ibm-callout.ibm-danger .ibm-callout-content p {
+.docs-article-body .ibm-callout.ibm-danger .ibm-callout-content p,
+.docs-article-body .ibm-callout.ibm-danger .ibm-callout-content ul,
+.docs-article-body .ibm-callout.ibm-danger .ibm-callout-content ol,
+.docs-article-body .ibm-callout.ibm-danger .ibm-callout-content li {
     color: #881337;
 }
 
