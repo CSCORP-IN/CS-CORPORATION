@@ -685,6 +685,18 @@
     display: inline;
 }
 
+/* Keep headings & callout titles simple — no pill/button box around inline code */
+.docs-article-body :is(h1, h2, h3, h4, .ibm-callout-title) code:not(pre code) {
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    color: inherit;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+}
+
 /* --------------------------------------------------------------------------
    Available Tutorials - Portal Grid & Cards
    -------------------------------------------------------------------------- */
@@ -936,6 +948,7 @@
     color: #ea580c;
     margin-bottom: 6px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
 }
