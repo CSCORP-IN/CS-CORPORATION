@@ -223,6 +223,47 @@ const SCHEMA_STATEMENTS = [
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY uq_kk_payment (user_id, month, item_type, item_id),
         KEY idx_kk_payments_user_month (user_id, month)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS articles (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        title VARCHAR(500) NOT NULL,
+        excerpt TEXT NOT NULL,
+        content LONGTEXT NOT NULL,
+        author VARCHAR(255) NOT NULL,
+        author_email VARCHAR(191) NULL,
+        category VARCHAR(150) NOT NULL,
+        date VARCHAR(64) NOT NULL,
+        status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_articles_status (status),
+        KEY idx_articles_author_email (author_email),
+        KEY idx_articles_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS enquiries (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        email VARCHAR(191) NOT NULL,
+        phone VARCHAR(50) NULL,
+        selected_item VARCHAR(500) NOT NULL,
+        item_type VARCHAR(100) NOT NULL DEFAULT 'module',
+        message TEXT NULL,
+        status ENUM('new', 'contacted', 'enrolled', 'closed') NOT NULL DEFAULT 'new',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_enquiries_email (email),
+        KEY idx_enquiries_status (status),
+        KEY idx_enquiries_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS thankyou_wishes (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL DEFAULT 'Dost',
+        message TEXT NOT NULL,
+        avatar VARCHAR(32) NOT NULL DEFAULT '🎉',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_wishes_created (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 
@@ -270,7 +311,7 @@ export const initMySQL = async () => {
 
             mysqlReady = true;
             lastMysqlError = null;
-            console.log(`✅ Connected to Hostinger MySQL (${host}:${port}/${database}) & verified 10 tables.`);
+            console.log(`✅ Connected to Hostinger MySQL (${host}:${port}/${database}) & verified ${SCHEMA_STATEMENTS.length} tables.`);
             return true;
         } catch (err) {
             lastMysqlError = err.message;

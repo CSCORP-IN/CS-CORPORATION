@@ -32,6 +32,20 @@ import {
     toSafeUser,
     ensureDefaultAdminAccount
 } from './db/userRepository.js';
+import {
+    listArticles,
+    listArticlesForUser,
+    createArticle,
+    updateArticleById,
+    deleteArticleById,
+    listEnquiries,
+    listEnquiriesByEmail,
+    createEnquiry,
+    updateEnquiryById,
+    deleteEnquiryById,
+    listThankYouWishes,
+    createThankYouWish
+} from './db/contentRepository.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -103,7 +117,8 @@ app.get(['/health', '/api/health'], (req, res) => {
         uptime: process.uptime(),
         timestamp: new Date().toISOString(),
         databases: {
-            usersAndKhataKit: mysqlStatus.connected ? 'Hostinger MySQL' : 'MongoDB',
+            primary: mysqlStatus.connected ? 'Hostinger MySQL (Users, KhataKit, Articles, Enquiries, Wishes)' : 'MongoDB',
+            csLocker: 'MongoDB GridFS',
             mysql: {
                 configured: mysqlStatus.configured,
                 connected: mysqlStatus.connected,
@@ -566,8 +581,8 @@ app.post('/api/login', async (req, res) => {
 // Get Articles
 app.get('/api/articles', async (req, res) => {
     try {
-        const articles = await Article.find().sort({ createdAt: -1 });
-        res.json(articles); // Schema toJSON handles mapping _id to id
+        const articles = await listArticles();
+        res.json(articles);
     } catch (error) {
         res.status(500).json({ message: 'Error fetching articles' });
     }
@@ -576,7 +591,7 @@ app.get('/api/articles', async (req, res) => {
 // Create Article
 app.post('/api/articles', async (req, res) => {
     try {
-        const newArticle = await Article.create({
+        const newArticle = await createArticle({
             ...req.body,
             status: 'pending'
         });
@@ -590,11 +605,10 @@ app.post('/api/articles', async (req, res) => {
 app.put('/api/articles/:id', async (req, res) => {
     const { id } = req.params;
     try {
-        // Check if id is valid MongoDB ObjectId
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid article ID' });
         }
-        await Article.findByIdAndUpdate(id, req.body);
+        await updateArticleById(id, req.body);
         res.json({ message: 'Article updated' });
     } catch (error) {
         res.status(500).json({ message: 'Error updating article' });
@@ -605,14 +619,10 @@ app.put('/api/articles/:id', async (req, res) => {
 app.patch('/api/articles/:id/approve', async (req, res) => {
     const { id } = req.params;
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ success: false, message: 'Invalid article ID' });
         }
-        const updatedArticle = await Article.findByIdAndUpdate(
-            id, 
-            { status: 'approved' }, 
-            { new: true }
-        );
+        const updatedArticle = await updateArticleById(id, { status: 'approved' });
         if (!updatedArticle) {
             return res.status(404).json({ success: false, message: 'Article not found' });
         }
@@ -630,10 +640,10 @@ app.patch('/api/articles/:id/status', async (req, res) => {
         return res.status(400).json({ success: false, message: 'Invalid status. Must be pending, approved, or rejected.' });
     }
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ success: false, message: 'Invalid article ID' });
         }
-        const updatedArticle = await Article.findByIdAndUpdate(id, { status }, { new: true });
+        const updatedArticle = await updateArticleById(id, { status });
         res.json({ success: true, message: `Article status updated to ${status}`, article: updatedArticle });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Error updating article status', error: error.message });
@@ -644,10 +654,10 @@ app.patch('/api/articles/:id/status', async (req, res) => {
 app.delete('/api/articles/:id', async (req, res) => {
     const { id } = req.params;
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid article ID' });
         }
-        await Article.findByIdAndDelete(id);
+        await deleteArticleById(id);
         res.json({ message: 'Article deleted' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting article' });
@@ -802,15 +812,13 @@ app.get('/api/user/profile', async (req, res) => {
         }
 
         // Fetch articles submitted by this user (by authorEmail or author name)
-        const userArticles = await Article.find({
-            $or: [
-                { authorEmail: user.email },
-                { author: `${user.firstName || ''} ${user.lastName || ''}`.trim() }
-            ]
-        }).sort({ createdAt: -1 });
+        const userArticles = await listArticlesForUser(
+            user.email,
+            `${user.firstName || ''} ${user.lastName || ''}`.trim()
+        );
 
-        // Fetch purchases / enrolled courses (from Enquiries collection)
-        const userPurchases = await Enquiry.find({ email: user.email }).sort({ createdAt: -1 });
+        // Fetch purchases / enrolled courses (from Enquiries)
+        const userPurchases = await listEnquiriesByEmail(user.email);
 
         res.json({
             success: true,
@@ -943,21 +951,19 @@ app.post('/api/contact', async (req, res) => {
         const formattedSubject = subject || 'General Portal Connect';
         let savedId = null;
 
-        // Persist message in MongoDB if connected
-        if (mongoose.connection.readyState === 1) {
-            try {
-                const savedEnquiry = await Enquiry.create({
-                    name: name.trim(),
-                    email: email.trim().toLowerCase(),
-                    phone: phone ? phone.trim() : undefined,
-                    selectedItem: formattedSubject,
-                    itemType: 'contact',
-                    message: message.trim()
-                });
-                savedId = savedEnquiry._id;
-            } catch (dbErr) {
-                console.error('Database write error (Enquiry.create):', dbErr.message);
-            }
+        // Persist message in Hostinger MySQL (or MongoDB fallback)
+        try {
+            const savedEnquiry = await createEnquiry({
+                name: name.trim(),
+                email: email.trim().toLowerCase(),
+                phone: phone ? phone.trim() : undefined,
+                selectedItem: formattedSubject,
+                itemType: 'contact',
+                message: message.trim()
+            });
+            savedId = savedEnquiry ? (savedEnquiry.id || savedEnquiry._id) : null;
+        } catch (dbErr) {
+            console.error('Database write error (createEnquiry):', dbErr.message);
         }
 
         // Trigger email dispatch to admin@cscorp.in and auto-confirmation to user
@@ -992,19 +998,17 @@ app.post('/api/enquiries', async (req, res) => {
         }
 
         let newEnquiry = null;
-        if (mongoose.connection.readyState === 1) {
-            try {
-                newEnquiry = await Enquiry.create({
-                    name: name.trim(),
-                    email: email.trim().toLowerCase(),
-                    phone: phone ? phone.trim() : undefined,
-                    selectedItem,
-                    itemType: itemType || 'module',
-                    message: message ? message.trim() : undefined
-                });
-            } catch (dbErr) {
-                console.error('Database write error (Enquiry.create):', dbErr.message);
-            }
+        try {
+            newEnquiry = await createEnquiry({
+                name: name.trim(),
+                email: email.trim().toLowerCase(),
+                phone: phone ? phone.trim() : undefined,
+                selectedItem,
+                itemType: itemType || 'module',
+                message: message ? message.trim() : undefined
+            });
+        } catch (dbErr) {
+            console.error('Database write error (createEnquiry):', dbErr.message);
         }
 
         // Send email notification to admin & student
@@ -1030,7 +1034,7 @@ app.post('/api/enquiries', async (req, res) => {
 
 app.get('/api/enquiries', async (req, res) => {
     try {
-        const enquiries = await Enquiry.find().sort({ createdAt: -1 });
+        const enquiries = await listEnquiries();
         res.json(enquiries);
     } catch (error) {
         res.status(500).json({ message: 'Error fetching enquiries' });
@@ -1040,10 +1044,10 @@ app.get('/api/enquiries', async (req, res) => {
 app.put('/api/enquiries/:id', async (req, res) => {
     const { id } = req.params;
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid enquiry ID' });
         }
-        const updated = await Enquiry.findByIdAndUpdate(id, req.body, { new: true });
+        const updated = await updateEnquiryById(id, req.body);
         res.json(updated);
     } catch (error) {
         res.status(500).json({ message: 'Error updating enquiry' });
@@ -1053,10 +1057,10 @@ app.put('/api/enquiries/:id', async (req, res) => {
 app.delete('/api/enquiries/:id', async (req, res) => {
     const { id } = req.params;
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid enquiry ID' });
         }
-        await Enquiry.findByIdAndDelete(id);
+        await deleteEnquiryById(id);
         res.json({ message: 'Enquiry deleted' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting enquiry' });
@@ -1123,15 +1127,15 @@ let thankYouReactions = {
 // In-memory fallback wishes (populated only when users submit wishes)
 let inMemoryThankYouWishes = [];
 
-// Helper to get wishes
+// Helper to get wishes (Hostinger MySQL primary, MongoDB fallback)
 async function getThankYouWishes() {
-    if (mongoose.connection.readyState === 1) {
-        try {
-            const dbWishes = await ThankYouWish.find().sort({ createdAt: -1 }).limit(50);
-            return dbWishes || [];
-        } catch (e) {
-            console.error('Error fetching wishes from MongoDB:', e.message);
+    try {
+        const dbWishes = await listThankYouWishes(50);
+        if (Array.isArray(dbWishes)) {
+            return dbWishes;
         }
+    } catch (e) {
+        console.error('Error fetching wishes from DB:', e.message);
     }
     return inMemoryThankYouWishes;
 }
@@ -1208,19 +1212,19 @@ app.post(['/api/thankyou/wish', '/thankyou/wish'], async (req, res) => {
         createdAt: new Date()
     };
 
-    if (mongoose.connection.readyState === 1) {
-        try {
-            const saved = await ThankYouWish.create({
-                name: newWish.name,
-                message: newWish.message,
-                avatar: newWish.avatar
-            });
+    try {
+        const saved = await createThankYouWish({
+            name: newWish.name,
+            message: newWish.message,
+            avatar: newWish.avatar
+        });
+        if (saved) {
             newWish = saved;
-        } catch (dbErr) {
-            console.error('Error saving wish to MongoDB:', dbErr.message);
+        } else {
             inMemoryThankYouWishes.unshift(newWish);
         }
-    } else {
+    } catch (dbErr) {
+        console.error('Error saving wish to DB:', dbErr.message);
         inMemoryThankYouWishes.unshift(newWish);
     }
 
