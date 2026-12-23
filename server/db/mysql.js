@@ -74,6 +74,7 @@ const SCHEMA_STATEMENTS = [
         enabled_modules TEXT NULL,
         has_chosen_preferences TINYINT(1) NOT NULL DEFAULT 0,
         is_verified TINYINT(1) NOT NULL DEFAULT 0,
+        token_version INT NOT NULL DEFAULT 1,
         otp VARCHAR(20) NULL,
         otp_expiry DATETIME NULL,
         last_login DATETIME NULL,
@@ -304,6 +305,11 @@ export const initMySQL = async () => {
                 await conn.ping();
                 for (const ddl of SCHEMA_STATEMENTS) {
                     await conn.query(ddl);
+                }
+                // Ensure token_version column exists on pre-existing users tables (safe on both MySQL 8 and MariaDB)
+                const [tvCols] = await conn.query("SHOW COLUMNS FROM users LIKE 'token_version'");
+                if (!Array.isArray(tvCols) || tvCols.length === 0) {
+                    await conn.query('ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 1 AFTER is_verified');
                 }
             } finally {
                 conn.release();

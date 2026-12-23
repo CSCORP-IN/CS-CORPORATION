@@ -1562,6 +1562,13 @@ router.post('/backup/import', async (req, res) => {
         const userId = req.khataUserId;
         const b = req.body || {};
 
+        // Guard against oversized/abusive bulk import payloads
+        const MAX_IMPORT_ITEMS = 500;
+        const arraysToCheck = [b.settings, b.cards, b.emis, b.fixed_expenses, b.card_spends, b.incomes, b.investments, b.monthly_payments];
+        if (arraysToCheck.some((arr) => Array.isArray(arr) && arr.length > MAX_IMPORT_ITEMS)) {
+            return res.status(400).json({ error: `Backup section exceeds maximum limit of ${MAX_IMPORT_ITEMS} records.` });
+        }
+
         if (isMySQLConnected()) {
             const pool = getPool();
             await Promise.all([

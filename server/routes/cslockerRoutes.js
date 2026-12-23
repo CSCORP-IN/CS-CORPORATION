@@ -8,7 +8,7 @@ import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import CSLockerDocument from '../models/CSLockerDocument.js';
 import CSLockerCategory, { DEFAULT_CSLOCKER_CATEGORIES } from '../models/CSLockerCategory.js';
-import { requireAuth, requireAuthWithQueryFallback } from '../middleware/auth.js';
+import { requireAuth, signFileAccessToken, verifyFileAccessToken } from '../middleware/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -157,15 +157,56 @@ const upload = multer({
     }
 });
 
-// Authentication middleware: Require verified JWT (prevents X-User-Id spoofing / IDOR)
-// Query-param ?token= is allowed ONLY on file streaming endpoints (/preview & /download) for <img/iframe/download>
+// Authentication middleware: Require verified JWT Bearer token.
+// On file streaming routes (/preview & /download), also accept short-lived single-document ?ft=<fileToken>
+// so the master 30-day JWT never appears in browser URLs, history, or Referer headers.
 router.use((req, res, next) => {
-    const isFileStreamRoute = req.method === 'GET' && /\/(preview|download)(\/|$)/.test(req.path);
-    const guard = isFileStreamRoute ? requireAuthWithQueryFallback : requireAuth;
-    return guard(req, res, () => {
+    const streamMatch = req.method === 'GET'
+        ? req.path.match(/^\/(?:documents\/([^/]+)\/(?:preview|download)|(?:preview|download)\/([^/]+))\/?$/)
+        : null;
+
+    if (streamMatch && typeof req.query?.ft === 'string' && req.query.ft.trim()) {
+        const requestedDocId = decodeURIComponent(streamMatch[1] || streamMatch[2] || '');
+        const fileAuth = verifyFileAccessToken(req.query.ft.trim(), requestedDocId);
+        if (!fileAuth) {
+            return res.status(401).json({
+                success: false,
+                error: 'File preview link expired or invalid. Please refresh.'
+            });
+        }
+        req.lockerUserId = fileAuth.email;
+        return next();
+    }
+
+    return requireAuth(req, res, () => {
         req.lockerUserId = req.authUser.email;
         return next();
     });
+});
+
+// Issue a short-lived (3-min), single-document scoped access token for browser preview/download URLs
+router.post('/documents/:id/access-token', async (req, res) => {
+    try {
+        const userId = req.lockerUserId;
+        const { id } = req.params;
+        let exists = false;
+
+        if (isMongoConnected() && mongoose.Types.ObjectId.isValid(id)) {
+            const doc = await CSLockerDocument.findOne({ _id: id, user_id: userId }).select('_id');
+            exists = Boolean(doc);
+        } else {
+            exists = fallbackDocs.some(d => String(d.id) === String(id) && d.user_id === userId);
+        }
+
+        if (!exists) {
+            return res.status(404).json({ success: false, error: 'Document not found or access denied.' });
+        }
+
+        const fileToken = signFileAccessToken({ email: userId, docId: id });
+        return res.json({ success: true, token: fileToken, expiresInSeconds: 180 });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: 'Unable to issue file access token.' });
+    }
 });
 
 // Enrich document record with preview/download URLs and capability flags
@@ -672,6 +713,8 @@ async function streamDocumentFile(req, res, dispositionMode = 'inline') {
         }
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Type');
 
         // Force attachment for active/scriptable formats like SVG/HTML to prevent Stored XSS

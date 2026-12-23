@@ -32,7 +32,6 @@ const getJwtSecret = () => {
         return cachedSecret;
     }
 
-    // Local development without env secrets: ephemeral random secret per process
     console.warn('⚠️ JWT_SECRET not set — using ephemeral local dev secret.');
     cachedSecret = crypto.randomBytes(48).toString('hex');
     return cachedSecret;
@@ -42,7 +41,8 @@ export const signAuthToken = (user) => {
     const payload = {
         sub: String(user.id || user._id || user.email),
         email: String(user.email || '').trim().toLowerCase(),
-        role: user.role || 'user'
+        role: user.role || 'user',
+        tv: Number(user.tokenVersion) || 1
     };
     return jwt.sign(payload, getJwtSecret(), {
         algorithm: 'HS256',
@@ -50,14 +50,45 @@ export const signAuthToken = (user) => {
     });
 };
 
-export const extractTokenFromRequest = (req, { allowQueryToken = false } = {}) => {
+/**
+ * Short-lived (3 min), single-document scoped JWT for CS Locker browser preview/download URLs.
+ * Cannot be used on any general API endpoint or any other document ID.
+ */
+export const signFileAccessToken = ({ email, docId }) => {
+    return jwt.sign(
+        {
+            purpose: 'cslocker_file',
+            email: String(email || '').trim().toLowerCase(),
+            docId: String(docId)
+        },
+        getJwtSecret(),
+        {
+            algorithm: 'HS256',
+            expiresIn: '3m'
+        }
+    );
+};
+
+export const verifyFileAccessToken = (token, expectedDocId) => {
+    if (!token || typeof token !== 'string') return null;
+    try {
+        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
+        if (!decoded || decoded.purpose !== 'cslocker_file') return null;
+        if (!decoded.email || String(decoded.docId) !== String(expectedDocId)) return null;
+        return {
+            email: String(decoded.email).trim().toLowerCase(),
+            docId: String(decoded.docId)
+        };
+    } catch {
+        return null;
+    }
+};
+
+export const extractTokenFromRequest = (req) => {
     const authHeader = req.headers.authorization || req.headers.Authorization;
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
         const token = authHeader.slice(7).trim();
         if (token) return token;
-    }
-    if (allowQueryToken && typeof req.query?.token === 'string' && req.query.token.trim()) {
-        return req.query.token.trim();
     }
     return null;
 };
@@ -66,60 +97,83 @@ export const verifyTokenString = (token) => {
     if (!token || typeof token !== 'string') return null;
     try {
         const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
-        if (!decoded || !decoded.email) return null;
+        if (!decoded || !decoded.email || decoded.purpose === 'cslocker_file') return null;
         return {
             id: String(decoded.sub || ''),
             email: String(decoded.email).trim().toLowerCase(),
-            role: decoded.role || 'user'
+            role: decoded.role || 'user',
+            tv: decoded.tv !== undefined ? Number(decoded.tv) : 1
         };
     } catch {
         return null;
     }
 };
 
+const verifyActiveDbSession = async (authUser) => {
+    let dbUser = authUser.id ? await findUserById(authUser.id) : null;
+    if (!dbUser && authUser.email) {
+        dbUser = await findUserByEmail(authUser.email);
+    }
+    if (!dbUser) return null;
+    if (dbUser.status === 'suspended' || dbUser.status === 'inactive') return null;
+
+    // Instant session revocation check: if password changed/reset or suspended, token_version increments
+    const currentVersion = Number(dbUser.tokenVersion) || 1;
+    if (currentVersion !== Number(authUser.tv || 1)) {
+        return null;
+    }
+
+    return {
+        id: dbUser.id,
+        email: dbUser.email.toLowerCase(),
+        role: dbUser.role,
+        tokenVersion: currentVersion
+    };
+};
+
 /**
- * Middleware: Requires a valid signed JWT Bearer token.
- * Attaches req.authUser = { id, email, role }.
+ * Middleware: Requires a valid, non-revoked signed JWT Bearer token.
+ * Attaches req.authUser = { id, email, role, tokenVersion }.
  */
-export const requireAuth = (req, res, next) => {
-    const token = extractTokenFromRequest(req, { allowQueryToken: false });
-    const authUser = verifyTokenString(token);
-    if (!authUser) {
+export const requireAuth = async (req, res, next) => {
+    const token = extractTokenFromRequest(req);
+    const decoded = verifyTokenString(token);
+    if (!decoded) {
         return res.status(401).json({
             success: false,
             error: 'Authentication required. Please sign in to continue.',
             message: 'Authentication required. Please sign in to continue.'
         });
     }
-    req.authUser = authUser;
-    return next();
-};
 
-/**
- * Middleware factory: Allows JWT in Authorization header OR ?token= query param
- * (used strictly for browser file streaming routes like <img src>, <iframe src>, and downloads).
- */
-export const requireAuthWithQueryFallback = (req, res, next) => {
-    const token = extractTokenFromRequest(req, { allowQueryToken: true });
-    const authUser = verifyTokenString(token);
-    if (!authUser) {
-        return res.status(401).json({
+    try {
+        const activeUser = await verifyActiveDbSession(decoded);
+        if (!activeUser) {
+            return res.status(401).json({
+                success: false,
+                error: 'Your session has expired or been revoked. Please sign in again.',
+                message: 'Your session has expired or been revoked. Please sign in again.'
+            });
+        }
+        req.authUser = activeUser;
+        return next();
+    } catch (err) {
+        console.error('Auth verification error:', err.message);
+        return res.status(500).json({
             success: false,
-            error: 'Authentication required. Please sign in to access this resource.',
-            message: 'Authentication required. Please sign in to access this resource.'
+            error: 'Error verifying authentication session.',
+            message: 'Error verifying authentication session.'
         });
     }
-    req.authUser = authUser;
-    return next();
 };
 
 /**
- * Middleware: Requires a valid JWT AND verifies live DB admin role + active status.
+ * Middleware: Requires a valid, non-revoked JWT AND verifies live DB admin role + active status.
  */
 export const requireAdmin = async (req, res, next) => {
-    const token = extractTokenFromRequest(req, { allowQueryToken: false });
-    const authUser = verifyTokenString(token);
-    if (!authUser) {
+    const token = extractTokenFromRequest(req);
+    const decoded = verifyTokenString(token);
+    if (!decoded) {
         return res.status(401).json({
             success: false,
             message: 'Authentication required. Please sign in as an administrator.'
@@ -127,23 +181,15 @@ export const requireAdmin = async (req, res, next) => {
     }
 
     try {
-        let dbUser = authUser.id ? await findUserById(authUser.id) : null;
-        if (!dbUser && authUser.email) {
-            dbUser = await findUserByEmail(authUser.email);
-        }
-
-        if (!dbUser || dbUser.role !== 'admin' || dbUser.status === 'suspended' || dbUser.status === 'inactive') {
+        const activeUser = await verifyActiveDbSession(decoded);
+        if (!activeUser || activeUser.role !== 'admin') {
             return res.status(403).json({
                 success: false,
                 message: 'Forbidden: Admin privileges required.'
             });
         }
 
-        req.authUser = {
-            id: dbUser.id,
-            email: dbUser.email.toLowerCase(),
-            role: dbUser.role
-        };
+        req.authUser = activeUser;
         return next();
     } catch (err) {
         console.error('Admin auth verification error:', err.message);
@@ -155,24 +201,15 @@ export const requireAdmin = async (req, res, next) => {
 };
 
 /**
- * Helper: Returns true if the request carries a valid JWT belonging to an active admin in DB.
- * Does not reject unauthenticated callers — ideal for endpoints that filter fields by role.
+ * Helper: Returns true if the request carries a valid, non-revoked JWT belonging to an active admin in DB.
  */
 export const isRequestFromAdmin = async (req) => {
-    const token = extractTokenFromRequest(req, { allowQueryToken: false });
-    const authUser = verifyTokenString(token);
-    if (!authUser || authUser.role !== 'admin') return false;
+    const token = extractTokenFromRequest(req);
+    const decoded = verifyTokenString(token);
+    if (!decoded || decoded.role !== 'admin') return false;
     try {
-        let dbUser = authUser.id ? await findUserById(authUser.id) : null;
-        if (!dbUser && authUser.email) {
-            dbUser = await findUserByEmail(authUser.email);
-        }
-        return Boolean(
-            dbUser &&
-            dbUser.role === 'admin' &&
-            dbUser.status !== 'suspended' &&
-            dbUser.status !== 'inactive'
-        );
+        const activeUser = await verifyActiveDbSession(decoded);
+        return Boolean(activeUser && activeUser.role === 'admin');
     } catch {
         return false;
     }

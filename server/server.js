@@ -115,7 +115,17 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '2mb' }));
 
-// Rate Limiters (Brute-Force & Spam Protection)
+// Rate Limiters (Brute-Force, Spam & DoS Protection)
+const globalApiRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 350,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many requests from this IP. Please slow down and try again shortly.' }
+});
+
+app.use(['/api', '/khatakit', '/cslocker'], globalApiRateLimiter);
+
 const authRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 25,
@@ -140,6 +150,14 @@ const publicFormRateLimiter = rateLimit({
     message: { success: false, message: 'Too many submissions. Please try again after a few minutes.' }
 });
 
+const thankYouReactLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many reactions. Please try again in a few minutes.' }
+});
+
 // Cryptographically secure 6-digit OTP generator + brute-force lockout tracker (max 5 failed attempts)
 const generateSecureOtp = () => String(crypto.randomInt(100000, 1000000));
 const otpFailureCounts = new Map();
@@ -161,27 +179,34 @@ const clearOtpFailures = (email) => {
     otpFailureCounts.delete(String(email || '').toLowerCase());
 };
 
-// Health check and status endpoints for deployment & uptime monitoring
-app.get(['/health', '/api/health'], (req, res) => {
-    const mysqlStatus = getMySQLStatus();
-    res.status(200).json({
+// Health check endpoint (minimal info publicly; detailed DB/migration telemetry for verified Admins only)
+app.get(['/health', '/api/health'], async (req, res) => {
+    const basePayload = {
         status: 'ok',
         service: 'Chaudhary & Sons API',
         uptime: process.uptime(),
-        timestamp: new Date().toISOString(),
-        databases: {
-            primary: mysqlStatus.connected ? 'Hostinger MySQL (Users, KhataKit, Articles, Enquiries, Wishes)' : 'MongoDB',
-            csLocker: 'MongoDB GridFS',
-            mysql: {
-                configured: mysqlStatus.configured,
-                connected: mysqlStatus.connected
-            },
-            mongodb: {
-                connected: mongoose.connection.readyState === 1
-            },
-            migration: getMigrationStatus()
+        timestamp: new Date().toISOString()
+    };
+
+    try {
+        if (await isRequestFromAdmin(req)) {
+            const mysqlStatus = getMySQLStatus();
+            basePayload.databases = {
+                primary: mysqlStatus.connected ? 'Hostinger MySQL (Users, KhataKit, Articles, Enquiries, Wishes)' : 'MongoDB',
+                csLocker: 'MongoDB GridFS',
+                mysql: {
+                    configured: mysqlStatus.configured,
+                    connected: mysqlStatus.connected
+                },
+                mongodb: {
+                    connected: mongoose.connection.readyState === 1
+                },
+                migration: getMigrationStatus()
+            };
         }
-    });
+    } catch {}
+
+    return res.status(200).json(basePayload);
 });
 
 // Serve built React SPA assets when running as a unified full-stack app
@@ -219,7 +244,7 @@ app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
         const duration = Date.now() - start;
-        const safeUrl = req.url.replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]');
+        const safeUrl = req.url.replace(/([?&](?:token|ft)=)[^&]+/gi, '$1[REDACTED]');
         console.log(`${new Date().toISOString()} - ${req.method} ${safeUrl} [${res.statusCode}] - ${duration}ms`);
         if ((req.method === 'POST' || req.method === 'PUT') && req.body && typeof req.body === 'object') {
             const safeBody = { ...req.body };
@@ -709,8 +734,20 @@ app.get('/api/articles', async (req, res) => {
 // Create Article (Authenticated users)
 app.post('/api/articles', requireAuth, async (req, res) => {
     try {
+        const { title, excerpt, content, author, category, date } = req.body || {};
+        if (!title || !excerpt || !content) {
+            return res.status(400).json({ message: 'Title, excerpt, and content are required.' });
+        }
+        if (String(title).length > 300 || String(excerpt).length > 1500 || String(content).length > 250000) {
+            return res.status(400).json({ message: 'Article field length exceeds allowed limits.' });
+        }
         const newArticle = await createArticle({
-            ...req.body,
+            title: String(title).trim(),
+            excerpt: String(excerpt).trim(),
+            content: String(content),
+            author: String(author || 'Member').trim().slice(0, 150),
+            category: String(category || 'General').trim().slice(0, 100),
+            date: date ? String(date).slice(0, 50) : undefined,
             authorEmail: req.authUser.email,
             status: 'pending'
         });
@@ -1045,9 +1082,14 @@ app.put('/api/user/change-password', requireAuth, async (req, res) => {
             return res.status(400).json({ success: false, message: 'Current password is incorrect' });
         }
 
-        await updateUserById(user.id, { password: newPassword });
+        const updatedUser = await updateUserById(user.id, { password: newPassword });
+        const freshToken = signAuthToken(updatedUser);
 
-        res.json({ success: true, message: 'Password changed successfully! Please use your new password next time.' });
+        res.json({
+            success: true,
+            token: freshToken,
+            message: 'Password changed successfully! All other active sessions have been signed out.'
+        });
     } catch (error) {
         console.error('Error changing password:', error);
         res.status(500).json({ success: false, message: 'Error changing password' });
@@ -1063,6 +1105,9 @@ app.post('/api/contact', publicFormRateLimiter, async (req, res) => {
                 success: false, 
                 message: 'Name, email, and message are required.' 
             });
+        }
+        if (String(name).length > 150 || String(email).length > 191 || String(subject || '').length > 300 || String(message).length > 5000) {
+            return res.status(400).json({ success: false, message: 'Input exceeds allowed field length.' });
         }
 
         const formattedSubject = subject || 'General Portal Connect';
@@ -1112,6 +1157,9 @@ app.post('/api/enquiries', publicFormRateLimiter, async (req, res) => {
         const { name, email, phone, selectedItem, itemType, message } = req.body;
         if (!name || !email || !selectedItem) {
             return res.status(400).json({ success: false, message: 'Name, email, and course selection are required.' });
+        }
+        if (String(name).length > 150 || String(email).length > 191 || String(selectedItem).length > 300 || String(message || '').length > 5000) {
+            return res.status(400).json({ success: false, message: 'Input exceeds allowed field length.' });
         }
 
         let newEnquiry = null;
@@ -1301,7 +1349,7 @@ app.get(['/api/thankyou', '/thankyou'], async (req, res) => {
 });
 
 // 2. POST /api/thankyou/react (Increment reactions)
-app.post(['/api/thankyou/react', '/thankyou/react'], (req, res) => {
+app.post(['/api/thankyou/react', '/thankyou/react'], thankYouReactLimiter, (req, res) => {
     const { reaction } = req.body;
     if (reaction && thankYouReactions[reaction] !== undefined) {
         thankYouReactions[reaction] += 1;
@@ -1320,6 +1368,9 @@ app.post(['/api/thankyou/wish', '/thankyou/wish'], publicFormRateLimiter, async 
     const { name, message } = req.body;
     if (!message || !message.trim()) {
         return res.status(400).json({ success: false, message: 'Wish message is required.' });
+    }
+    if (String(name || '').length > 100 || String(message).length > 1000) {
+        return res.status(400).json({ success: false, message: 'Wish name or message is too long.' });
     }
 
     const avatars = ['🎉', '✨', '🕶️', '👑', '🎂', '🥳', '🌟', '🥂', '💖'];
@@ -1385,6 +1436,22 @@ app.use((req, res, next) => {
         return res.sendFile(CLIENT_INDEX_HTML);
     }
     return next();
+});
+
+// Global JSON Error Handler (prevents stack trace leaks & cleanly formats CORS / malformed JSON errors)
+app.use((err, req, res, next) => {
+    if (!err) return next();
+    if (err.message === 'Origin not allowed by CORS policy') {
+        return res.status(403).json({ success: false, message: 'Origin not allowed by CORS policy' });
+    }
+    if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+        return res.status(400).json({ success: false, message: 'Invalid JSON request payload' });
+    }
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({ success: false, message: 'Request payload too large' });
+    }
+    console.error('Unhandled server error:', err.message);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
 });
 
 app.listen(PORT, () => {

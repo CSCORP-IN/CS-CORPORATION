@@ -13,7 +13,7 @@ import { AVAILABLE_MODULES } from '../components/WorkspacePreferencesModal';
 import './Profile.css';
 
 const Profile = () => {
-    const { user, isAuthenticated, logout, updatePreferences } = useAuth();
+    const { user, isAuthenticated, logout, updatePreferences, refreshSessionToken } = useAuth();
     const navigate = useNavigate();
 
     const [activeTab, setActiveTab] = useState('articles'); // 'articles' | 'purchases' | 'workspace' | 'info' | 'security'
@@ -165,7 +165,10 @@ const Profile = () => {
 
             const data = await response.json();
             if (data.success) {
-                setFeedback({ type: 'success', message: 'Password changed successfully! Keep it safe.' });
+                if (data.token) {
+                    refreshSessionToken(data.token);
+                }
+                setFeedback({ type: 'success', message: data.message || 'Password changed successfully! Keep it safe.' });
                 setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
             } else {
                 setFeedback({ type: 'error', message: data.message || 'Error changing password' });

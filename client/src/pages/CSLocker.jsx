@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
-import { getAuthHeaders, getStoredAuthToken } from '../utils/authToken';
+import { getAuthHeaders } from '../utils/authToken';
 import './CSLocker.css';
 
 const CATEGORIES = [
@@ -146,12 +146,18 @@ const CSLocker = () => {
         return lockerFetchWithUser(userKey, subpath, options);
     }, [userKey]);
 
-    const getDirectFileUrl = useCallback((docId, mode = 'preview') => {
+    const getBaseFileUrl = useCallback((docId, mode = 'preview') => {
         const candidates = getLockerCandidates(`/documents/${encodeURIComponent(docId)}/${mode}`);
-        const base = candidates[0];
-        const token = getStoredAuthToken();
-        return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+        return candidates[0];
     }, []);
+
+    const requestScopedFileUrl = useCallback(async (docId, mode = 'preview') => {
+        const base = getBaseFileUrl(docId, mode);
+        const res = await lockerFetch(`/documents/${encodeURIComponent(docId)}/access-token`, {
+            method: 'POST'
+        });
+        return res?.token ? `${base}?ft=${encodeURIComponent(res.token)}` : base;
+    }, [getBaseFileUrl, lockerFetch]);
 
     const [downloadingId, setDownloadingId] = useState(null);
 
@@ -164,18 +170,19 @@ const CSLocker = () => {
 
         setDownloadingId(doc.id);
         const filename = doc.original_filename || `${doc.title}.${doc.file_extension || 'pdf'}`;
-        const downloadUrl = getDirectFileUrl(doc.id, 'download');
+        const baseDownloadUrl = getBaseFileUrl(doc.id, 'download');
 
         try {
-            // Check for Android native bridge download support
+            // Check for Android native bridge download support (uses short-lived 3-min single-doc token)
             if (typeof window !== 'undefined' && window.AndroidAuthBridge && typeof window.AndroidAuthBridge.downloadFile === 'function') {
-                window.AndroidAuthBridge.downloadFile(downloadUrl, filename);
+                const scopedUrl = await requestScopedFileUrl(doc.id, 'download');
+                window.AndroidAuthBridge.downloadFile(scopedUrl, filename);
                 setDownloadingId(null);
                 return;
             }
 
-            // Fetch file as Blob to guarantee same-origin download on all mobile & desktop browsers
-            const res = await fetch(downloadUrl, {
+            // Fetch file as Blob via Authorization Bearer header (zero token in URL)
+            const res = await fetch(baseDownloadUrl, {
                 headers: getAuthHeaders({
                     'X-User-Id': userKey
                 })
@@ -198,16 +205,18 @@ const CSLocker = () => {
                 window.URL.revokeObjectURL(blobUrl);
             }, 10000);
         } catch (err) {
-            console.warn('Blob download failed, falling back to direct navigation/window:', err);
-            // Direct window / tab download fallback
-            const fallbackLink = document.createElement('a');
-            fallbackLink.href = downloadUrl;
-            fallbackLink.target = '_blank';
-            fallbackLink.rel = 'noopener noreferrer';
-            fallbackLink.download = filename;
-            document.body.appendChild(fallbackLink);
-            fallbackLink.click();
-            document.body.removeChild(fallbackLink);
+            console.warn('Blob download failed, falling back to scoped direct download:', err);
+            try {
+                const scopedUrl = await requestScopedFileUrl(doc.id, 'download');
+                const fallbackLink = document.createElement('a');
+                fallbackLink.href = scopedUrl;
+                fallbackLink.target = '_blank';
+                fallbackLink.rel = 'noopener noreferrer';
+                fallbackLink.download = filename;
+                document.body.appendChild(fallbackLink);
+                fallbackLink.click();
+                document.body.removeChild(fallbackLink);
+            } catch {}
         } finally {
             setDownloadingId(null);
         }
@@ -247,6 +256,7 @@ const CSLocker = () => {
     // Modals State
     const [uploadModalOpen, setUploadModalOpen] = useState(false);
     const [previewDoc, setPreviewDoc] = useState(null);
+    const [previewScopedUrl, setPreviewScopedUrl] = useState('');
     const [previewTextContent, setPreviewTextContent] = useState('');
     const [previewTextLoading, setPreviewTextLoading] = useState(false);
     const [editDoc, setEditDoc] = useState(null);
@@ -473,27 +483,45 @@ const CSLocker = () => {
     };
 
     useEffect(() => {
-        if (!previewDoc || previewDoc.preview_kind !== 'text') {
+        if (!previewDoc || !previewDoc.is_previewable) {
+            setPreviewScopedUrl('');
             setPreviewTextContent('');
             return;
         }
         let cancelled = false;
-        setPreviewTextLoading(true);
-        fetch(getDirectFileUrl(previewDoc.id, 'preview'))
-            .then(r => r.text())
-            .then(txt => {
-                if (!cancelled) setPreviewTextContent(txt.slice(0, 100000));
+
+        if (previewDoc.preview_kind === 'text') {
+            setPreviewScopedUrl('');
+            setPreviewTextLoading(true);
+            fetch(getBaseFileUrl(previewDoc.id, 'preview'), {
+                headers: getAuthHeaders({ 'X-User-Id': userKey })
             })
-            .catch(() => {
-                if (!cancelled) setPreviewTextContent('Unable to load text preview.');
-            })
-            .finally(() => {
-                if (!cancelled) setPreviewTextLoading(false);
-            });
+                .then(r => r.text())
+                .then(txt => {
+                    if (!cancelled) setPreviewTextContent(txt.slice(0, 100000));
+                })
+                .catch(() => {
+                    if (!cancelled) setPreviewTextContent('Unable to load text preview.');
+                })
+                .finally(() => {
+                    if (!cancelled) setPreviewTextLoading(false);
+                });
+        } else {
+            setPreviewTextContent('');
+            setPreviewScopedUrl('');
+            requestScopedFileUrl(previewDoc.id, 'preview')
+                .then((url) => {
+                    if (!cancelled) setPreviewScopedUrl(url);
+                })
+                .catch(() => {
+                    if (!cancelled) setPreviewScopedUrl('');
+                });
+        }
+
         return () => {
             cancelled = true;
         };
-    }, [previewDoc, getDirectFileUrl]);
+    }, [previewDoc, getBaseFileUrl, requestScopedFileUrl, userKey]);
 
     const appendFilesToSelection = (fileList) => {
         const incoming = Array.from(fileList || []);
@@ -1122,50 +1150,66 @@ const CSLocker = () => {
                                                     <span>PDF Document • {formatBytes(previewDoc.file_size)}</span>
                                                 </div>
                                                 <div className="csl-pdf-bar-actions">
-                                                    <a
-                                                        href={getDirectFileUrl(previewDoc.id, 'preview')}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        className="csl-btn csl-btn-secondary csl-btn-sm"
-                                                        title="Open PDF in device native viewer"
-                                                    >
-                                                        <ExternalLink size={13} /> Open Fullscreen
-                                                    </a>
-                                                </div>
-                                            </div>
-                                            <object
-                                                data={getDirectFileUrl(previewDoc.id, 'preview')}
-                                                type="application/pdf"
-                                                className="csl-pdf-frame"
-                                            >
-                                                <iframe
-                                                    src={getDirectFileUrl(previewDoc.id, 'preview')}
-                                                    title={previewDoc.title}
-                                                    className="csl-pdf-frame"
-                                                >
-                                                    <div className="csl-pdf-fallback">
-                                                        <FileText size={36} style={{ color: '#ef4444' }} />
-                                                        <p>Inline PDF preview is not supported on this mobile device.</p>
+                                                    {previewScopedUrl && (
                                                         <a
-                                                            href={getDirectFileUrl(previewDoc.id, 'preview')}
+                                                            href={previewScopedUrl}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="csl-btn csl-btn-primary csl-btn-sm"
+                                                            className="csl-btn csl-btn-secondary csl-btn-sm"
+                                                            title="Open PDF in device native viewer"
                                                         >
-                                                            <ExternalLink size={14} /> Open in PDF Viewer
+                                                            <ExternalLink size={13} /> Open Fullscreen
                                                         </a>
-                                                    </div>
-                                                </iframe>
-                                            </object>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            {previewScopedUrl ? (
+                                                <object
+                                                    data={previewScopedUrl}
+                                                    type="application/pdf"
+                                                    className="csl-pdf-frame"
+                                                >
+                                                    <iframe
+                                                        src={previewScopedUrl}
+                                                        title={previewDoc.title}
+                                                        className="csl-pdf-frame"
+                                                    >
+                                                        <div className="csl-pdf-fallback">
+                                                            <FileText size={36} style={{ color: '#ef4444' }} />
+                                                            <p>Inline PDF preview is not supported on this mobile device.</p>
+                                                            <a
+                                                                href={previewScopedUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="csl-btn csl-btn-primary csl-btn-sm"
+                                                            >
+                                                                <ExternalLink size={14} /> Open in PDF Viewer
+                                                            </a>
+                                                        </div>
+                                                    </iframe>
+                                                </object>
+                                            ) : (
+                                                <div className="csl-pdf-fallback">
+                                                    <Loader2 size={28} className="csl-spin" />
+                                                    <p>Preparing secure PDF preview...</p>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
 
                                     {previewDoc.preview_kind === 'image' && (
-                                        <img
-                                            src={getDirectFileUrl(previewDoc.id, 'preview')}
-                                            alt={previewDoc.title}
-                                            className="csl-preview-img"
-                                        />
+                                        previewScopedUrl ? (
+                                            <img
+                                                src={previewScopedUrl}
+                                                alt={previewDoc.title}
+                                                className="csl-preview-img"
+                                            />
+                                        ) : (
+                                            <div className="csl-pdf-fallback">
+                                                <Loader2 size={28} className="csl-spin" />
+                                                <p>Preparing secure image preview...</p>
+                                            </div>
+                                        )
                                     )}
 
                                     {previewDoc.preview_kind === 'text' && (

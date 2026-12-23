@@ -261,6 +261,11 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
+    const refreshSessionToken = (newToken) => {
+        if (!isValidJwtFormat(newToken) || !user) return;
+        persistAuthSession(user, newToken);
+    };
+
     const logout = () => {
         setIsAuthenticated(false);
         setUser(null);
@@ -287,6 +292,7 @@ export const AuthProvider = ({ children }) => {
             verifyResetOtp,
             resetPassword,
             updatePreferences,
+            refreshSessionToken,
             logout
         }}>
             {children}

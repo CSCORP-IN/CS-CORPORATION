@@ -62,6 +62,7 @@ const mapMysqlRowToUser = (row) => {
         enabledModules: Array.isArray(enabledModules) ? enabledModules : [],
         hasChosenPreferences: Boolean(row.has_chosen_preferences),
         isVerified: Boolean(row.is_verified),
+        tokenVersion: Number(row.token_version) || 1,
         otp: row.otp || undefined,
         otpExpiry: row.otp_expiry ? new Date(row.otp_expiry) : undefined,
         lastLogin: row.last_login ? new Date(row.last_login) : undefined,
@@ -83,6 +84,7 @@ const mapMongoDocToUser = (doc) => {
         enabledModules: Array.isArray(obj.enabledModules) ? obj.enabledModules : [],
         hasChosenPreferences: Boolean(obj.hasChosenPreferences),
         isVerified: Boolean(obj.isVerified),
+        tokenVersion: Number(obj.tokenVersion) || 1,
         socialLinks: {
             ...DEFAULT_SOCIAL_LINKS,
             ...(obj.socialLinks || {})
@@ -96,6 +98,7 @@ export const toSafeUser = (user) => {
     delete copy.password;
     delete copy.otp;
     delete copy.otpExpiry;
+    delete copy.tokenVersion;
     return copy;
 };
 
@@ -332,6 +335,7 @@ export const updateUserById = async (id, fields) => {
         if (fields.password !== undefined && String(fields.password).trim()) {
             sets.push('password = ?');
             params.push(await hashPasswordIfNeeded(String(fields.password).trim()));
+            sets.push('token_version = token_version + 1');
         }
         if (fields.phone !== undefined) {
             sets.push('phone = ?');
@@ -356,6 +360,12 @@ export const updateUserById = async (id, fields) => {
         if (fields.status !== undefined) {
             sets.push('status = ?');
             params.push(fields.status);
+            if (fields.status === 'suspended' || fields.status === 'inactive') {
+                sets.push('token_version = token_version + 1');
+            }
+        }
+        if (fields.invalidateTokens === true) {
+            sets.push('token_version = token_version + 1');
         }
         if (fields.enabledModules !== undefined) {
             sets.push('enabled_modules = ?');
