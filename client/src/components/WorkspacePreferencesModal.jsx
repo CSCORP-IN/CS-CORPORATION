@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
     Wallet, FolderLock, FileText, BookOpen, GraduationCap, 
     Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck
@@ -73,6 +73,14 @@ const WorkspacePreferencesModal = ({ isOpen, onClose, isFirstTime = false }) => 
     });
     const [saving, setSaving] = useState(false);
     const [message, setMessage] = useState('');
+
+    useEffect(() => {
+        if (isOpen) {
+            const existing = user?.enabledModules;
+            setSelected(Array.isArray(existing) && existing.length > 0 ? existing : []);
+            setMessage('');
+        }
+    }, [isOpen, user?.enabledModules]);
 
     if (!isOpen) return null;
 

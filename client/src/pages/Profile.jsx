@@ -29,6 +29,12 @@ const Profile = () => {
     });
     const [prefSaving, setPrefSaving] = useState(false);
 
+    useEffect(() => {
+        if (Array.isArray(user?.enabledModules)) {
+            setPrefModules(user.enabledModules);
+        }
+    }, [user?.enabledModules]);
+
     // Profile Edit Form State
     const [formData, setFormData] = useState({
         firstName: '',

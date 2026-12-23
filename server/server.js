@@ -838,8 +838,9 @@ app.put('/api/user/preferences', async (req, res) => {
     }
 
     try {
+        const VALID_WORKSPACE_MODULES = ['khatakit', 'cslocker', 'articles', 'csdocs', 'csconnect', 'hub'];
         const cleanModules = Array.isArray(enabledModules)
-            ? enabledModules.filter(m => ['khatakit', 'cslocker', 'hub'].includes(m))
+            ? [...new Set(enabledModules.filter(m => VALID_WORKSPACE_MODULES.includes(m)))]
             : [];
 
         const updatedUser = await updateUserByEmail(email, {
