@@ -16,7 +16,7 @@ import cslockerRoutes from './routes/cslockerRoutes.js';
 import { sendOTPEmail, sendPasswordResetOTPEmail, sendContactEmail, sendEnquiryEmail } from './utils/emailService.js';
 import { initMySQL, isMySQLConnected, getMySQLStatus } from './db/mysql.js';
 import { runMongoToMysqlMigrationIfNeeded, getMigrationStatus } from './db/mongoToMysqlMigration.js';
-import { signAuthToken, requireAuth, requireAdmin } from './middleware/auth.js';
+import { signAuthToken, requireAuth, requireAdmin, isRequestFromAdmin } from './middleware/auth.js';
 import {
     findUserByEmail,
     findUserById,
@@ -683,11 +683,24 @@ app.post('/api/login', authRateLimiter, async (req, res) => {
     }
 });
 
-// Get Articles
+// Get Articles (Public sees approved articles without authorEmail; verified Admins see all)
 app.get('/api/articles', async (req, res) => {
     try {
-        const articles = await listArticles();
-        res.json(articles);
+        const [articles, callerIsAdmin] = await Promise.all([
+            listArticles(),
+            isRequestFromAdmin(req)
+        ]);
+        if (callerIsAdmin) {
+            return res.json(articles);
+        }
+        const publicArticles = articles
+            .filter((a) => a.status === 'approved')
+            .map((a) => {
+                const plain = a.toJSON ? a.toJSON() : { ...a };
+                delete plain.authorEmail;
+                return plain;
+            });
+        return res.json(publicArticles);
     } catch (error) {
         res.status(500).json({ message: 'Error fetching articles' });
     }

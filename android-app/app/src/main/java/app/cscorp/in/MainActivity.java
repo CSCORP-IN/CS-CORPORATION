@@ -55,8 +55,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setDomStorageEnabled(true);              // Enables localStorage for persistent login
         settings.setDatabaseEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setSupportZoom(false);
@@ -79,8 +79,11 @@ public class MainActivity extends AppCompatActivity {
         cookieManager.setAcceptCookie(true);
         cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-        // Native Download Listener for documents and PDFs
+        // Native Download Listener for documents and PDFs (restricted to HTTPS)
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url == null || !url.startsWith("https://")) {
+                return;
+            }
             try {
                 DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
                 if (mimetype != null && !mimetype.isEmpty()) {
@@ -112,22 +115,35 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        // Handle navigation inside WebView
+        // Handle navigation inside WebView (strict origin isolation to protect AndroidAuthBridge)
         webView.setWebViewClient(new WebViewClient() {
+            private boolean isTrustedHost(Uri uri) {
+                if (uri == null) return false;
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
+                if (!"https".equalsIgnoreCase(scheme) || host == null) return false;
+                String lowerHost = host.toLowerCase();
+                return lowerHost.equals("cscorp.in") || lowerHost.endsWith(".cscorp.in");
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (request != null && request.getUrl() != null) {
-                    String url = request.getUrl().toString();
-                    // If URL is an explicit PDF viewer request or direct download, allow external PDF viewer
-                    if (url.endsWith(".pdf") || url.contains("/download")) {
+                    Uri uri = request.getUrl();
+                    String url = uri.toString();
+                    // Open explicit downloads / PDFs OR any external non-cscorp.in URL in external browser
+                    // so untrusted third-party sites can never access AndroidAuthBridge
+                    if (!isTrustedHost(uri) || url.endsWith(".pdf") || url.contains("/download")) {
                         try {
-                            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                            Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                             startActivity(intent);
                             return true;
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                            return true;
+                        }
                     }
                 }
-                return false; // Keep browsing inside the app
+                return false; // Keep trusted cscorp.in navigation inside the app
             }
 
             @Override

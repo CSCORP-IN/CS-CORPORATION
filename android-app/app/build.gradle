@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def releaseStoreFile = keystoreProps.getProperty("storeFile", System.getenv("CSCORP_KEYSTORE_FILE") ?: "cscorp-release.jks")
+def releaseStorePassword = keystoreProps.getProperty("storePassword", System.getenv("CSCORP_KEYSTORE_PASSWORD") ?: "")
+def releaseKeyAlias = keystoreProps.getProperty("keyAlias", System.getenv("CSCORP_KEY_ALIAS") ?: "cscorp")
+def releaseKeyPassword = keystoreProps.getProperty("keyPassword", System.getenv("CSCORP_KEY_PASSWORD") ?: "")
+def hasReleaseKeystore = file(releaseStoreFile).exists() && releaseStorePassword && releaseKeyPassword
+
 android {
     namespace 'app.cscorp.in'
     compileSdk 36
@@ -16,21 +27,27 @@ android {
 
     signingConfigs {
         release {
-            storeFile file("cscorp-release.jks")
-            storePassword "cscorp@2026"
-            keyAlias "cscorp"
-            keyPassword "cscorp@2026"
+            if (hasReleaseKeystore) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         debug {
-            signingConfig signingConfigs.release
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 import API_BASE_URL from '../config';
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { getAuthHeaders } from '../utils/authToken';
+import { useAuth } from './AuthContext';
 
 const ArticleContext = createContext();
 const API_URL = `${API_BASE_URL}/api/articles`;
@@ -8,6 +9,7 @@ const API_URL = `${API_BASE_URL}/api/articles`;
 export const useArticles = () => useContext(ArticleContext);
 
 export const ArticleProvider = ({ children }) => {
+    const { isAuthenticated, user } = useAuth();
     const [articles, setArticles] = useState(() => {
         try {
             const raw = localStorage.getItem('cache_articles');
@@ -21,24 +23,28 @@ export const ArticleProvider = ({ children }) => {
         } catch { return true; }
     });
 
-    useEffect(() => {
-        fetchArticles();
-    }, []);
-
-    const fetchArticles = async () => {
+    const fetchArticles = useCallback(async () => {
         try {
-            const response = await fetch(API_URL);
+            const response = await fetch(API_URL, {
+                headers: getAuthHeaders()
+            });
             const data = await response.json();
-            setArticles(data);
-            try {
-                localStorage.setItem('cache_articles', JSON.stringify(data));
-            } catch { }
+            if (Array.isArray(data)) {
+                setArticles(data);
+                try {
+                    localStorage.setItem('cache_articles', JSON.stringify(data));
+                } catch { }
+            }
             setLoading(false);
         } catch (error) {
             console.error('Error fetching articles:', error);
             setLoading(false);
         }
-    };
+    }, []);
+
+    useEffect(() => {
+        fetchArticles();
+    }, [fetchArticles, isAuthenticated, user?.role]);
 
     const addArticle = async (newArticle) => {
         try {

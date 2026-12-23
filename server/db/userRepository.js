@@ -290,7 +290,7 @@ export const createUser = async (data) => {
         firstName: String(data.firstName || '').trim(),
         lastName: String(data.lastName || '').trim(),
         email: cleanEmail,
-        password: data.password || '123456',
+        password: data.password,
         phone: String(data.phone || '').trim(),
         role: data.role || 'user',
         status: data.status || 'active',

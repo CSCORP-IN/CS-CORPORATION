@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Environment;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+import java.io.File;
 
 public class WebAppInterface {
     private final Context context;
@@ -21,9 +22,22 @@ public class WebAppInterface {
     @JavascriptInterface
     public void downloadFile(String url, String filename) {
         try {
-            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            if (url == null || url.trim().isEmpty()) return;
+            Uri uri = Uri.parse(url);
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            boolean isTrusted = "https".equalsIgnoreCase(scheme)
+                && host != null
+                && (host.equalsIgnoreCase("cscorp.in") || host.toLowerCase().endsWith(".cscorp.in"));
+            if (!isTrusted) {
+                return;
+            }
+
+            DownloadManager.Request request = new DownloadManager.Request(uri);
             request.setDescription("Downloading file from CS Locker...");
-            String safeTitle = (filename != null && !filename.trim().isEmpty()) ? filename : "Document.pdf";
+            String rawName = (filename != null && !filename.trim().isEmpty()) ? new File(filename).getName() : "Document.pdf";
+            String safeTitle = rawName.replaceAll("[^a-zA-Z0-9._\\-() ]", "_");
+            if (safeTitle.isEmpty() || safeTitle.startsWith(".")) safeTitle = "Document.pdf";
             request.setTitle(safeTitle);
             request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeTitle);
@@ -34,9 +48,12 @@ public class WebAppInterface {
             }
         } catch (Exception e) {
             try {
-                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(intent);
+                Uri fallbackUri = Uri.parse(url);
+                if ("https".equalsIgnoreCase(fallbackUri.getScheme())) {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, fallbackUri);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(intent);
+                }
             } catch (Exception ignored) {}
         }
     }

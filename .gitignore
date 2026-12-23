@@ -42,3 +42,8 @@ server/.env*
 client/dist/
 client/.env*
 
+# Android signing secrets
+keystore.properties
+*.jks
+*.keystore
+

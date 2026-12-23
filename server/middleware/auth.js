@@ -153,3 +153,27 @@ export const requireAdmin = async (req, res, next) => {
         });
     }
 };
+
+/**
+ * Helper: Returns true if the request carries a valid JWT belonging to an active admin in DB.
+ * Does not reject unauthenticated callers — ideal for endpoints that filter fields by role.
+ */
+export const isRequestFromAdmin = async (req) => {
+    const token = extractTokenFromRequest(req, { allowQueryToken: false });
+    const authUser = verifyTokenString(token);
+    if (!authUser || authUser.role !== 'admin') return false;
+    try {
+        let dbUser = authUser.id ? await findUserById(authUser.id) : null;
+        if (!dbUser && authUser.email) {
+            dbUser = await findUserByEmail(authUser.email);
+        }
+        return Boolean(
+            dbUser &&
+            dbUser.role === 'admin' &&
+            dbUser.status !== 'suspended' &&
+            dbUser.status !== 'inactive'
+        );
+    } catch {
+        return false;
+    }
+};
