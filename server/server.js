@@ -15,6 +15,23 @@ import ThankYouWish from './models/ThankYouWish.js';
 import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
 import { sendOTPEmail, sendPasswordResetOTPEmail, sendContactEmail, sendEnquiryEmail } from './utils/emailService.js';
+import { initMySQL, isMySQLConnected, getMySQLStatus } from './db/mysql.js';
+import { runMongoToMysqlMigrationIfNeeded, getMigrationStatus } from './db/mongoToMysqlMigration.js';
+import {
+    findUserByEmail,
+    findUserById,
+    findUserByLoginIdentifier,
+    findUserForPasswordReset,
+    findDuplicateUser,
+    listAllUsersSafe,
+    createUser,
+    updateUserById,
+    updateUserByEmail,
+    deleteUserById,
+    verifyPassword,
+    toSafeUser,
+    ensureDefaultAdminAccount
+} from './db/userRepository.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,11 +96,24 @@ app.use(express.json());
 
 // Health check and status endpoints for deployment & uptime monitoring
 app.get(['/health', '/api/health'], (req, res) => {
+    const mysqlStatus = getMySQLStatus();
     res.status(200).json({
         status: 'ok',
         service: 'Chaudhary & Sons API',
         uptime: process.uptime(),
-        timestamp: new Date().toISOString()
+        timestamp: new Date().toISOString(),
+        databases: {
+            usersAndKhataKit: mysqlStatus.connected ? 'Hostinger MySQL' : 'MongoDB',
+            mysql: {
+                configured: mysqlStatus.configured,
+                connected: mysqlStatus.connected,
+                error: mysqlStatus.error
+            },
+            mongodb: {
+                connected: mongoose.connection.readyState === 1
+            },
+            migration: getMigrationStatus()
+        }
     });
 });
 
@@ -132,6 +162,31 @@ app.use((req, res, next) => {
     next();
 });
 
+// Initialize Hostinger MySQL (Users & KhataKit) + MongoDB (Articles, CS Locker, Enquiries, ThankYouWish)
+const syncPostDatabaseBoot = async () => {
+    try {
+        if (isMySQLConnected() && mongoose.connection.readyState === 1) {
+            await runMongoToMysqlMigrationIfNeeded();
+        }
+        if (isMySQLConnected() || mongoose.connection.readyState === 1) {
+            await ensureDefaultAdminAccount();
+        }
+    } catch (err) {
+        console.error('Post-database boot sync error:', err.message);
+    }
+};
+
+// Connect Hostinger MySQL first
+initMySQL()
+    .then(async (connected) => {
+        if (connected) {
+            await syncPostDatabaseBoot();
+        }
+    })
+    .catch((err) => {
+        console.error('MySQL init error:', err.message);
+    });
+
 // MongoDB Connection
 const effectiveMongoUri = (MONGODB_URI && MONGODB_URI !== 'your_mongodb_connection_string')
     ? MONGODB_URI
@@ -141,7 +196,7 @@ mongoose.connect(effectiveMongoUri, { serverSelectionTimeoutMS: 5000 })
     .then(async () => {
         console.log(`✅ Connected to MongoDB (${MONGODB_URI ? 'Configured URI' : 'Local 127.0.0.1:27017'})`);
         try {
-            // Clean up any empty string or null usernames in User collection so sparse unique index never collides
+            // Clean up any empty string or null usernames in legacy MongoDB User collection
             try {
                 await User.updateMany(
                     { username: { $in: ['', null] } },
@@ -151,49 +206,9 @@ mongoose.connect(effectiveMongoUri, { serverSelectionTimeoutMS: 5000 })
                 console.error('User username index cleanup notice:', cleanupErr.message);
             }
 
-            let targetUser = await User.findOne({
-                $or: [
-                    { email: /^bkankit32(@|$)/i },
-                    { username: /^bkankit32$/i }
-                ]
-            });
-            if (targetUser) {
-                let needsSave = false;
-                if (!targetUser.password) {
-                    targetUser.password = '123456';
-                    needsSave = true;
-                }
-                if (!targetUser.isVerified) {
-                    targetUser.isVerified = true;
-                    needsSave = true;
-                }
-                if (targetUser.status !== 'active') {
-                    targetUser.status = 'active';
-                    needsSave = true;
-                }
-                if (!targetUser.username) {
-                    targetUser.username = 'bkankit32';
-                    needsSave = true;
-                }
-                if (needsSave) {
-                    await targetUser.save();
-                }
-                console.log(`✅ Admin account verified: ${targetUser.email} (username: ${targetUser.username})`);
-            } else {
-                targetUser = await User.create({
-                    firstName: 'Ankit',
-                    lastName: 'Chaudhary',
-                    email: 'bkankit32@gmail.com',
-                    username: 'bkankit32',
-                    password: '123456',
-                    role: 'admin',
-                    status: 'active',
-                    isVerified: true
-                });
-                console.log(`✅ Account ready for bkankit32 (${targetUser.email}) with password 123456`);
-            }
+            await syncPostDatabaseBoot();
         } catch (err) {
-            console.error('Account password reset check error:', err.message);
+            console.error('Post-MongoDB boot check error:', err.message);
         }
     })
     .catch(err => {
@@ -234,24 +249,27 @@ const upload = multer({ storage: storage });
 // Signup (Initiates OTP Verification)
 app.post('/api/signup', async (req, res) => {
     const { firstName, lastName, email, password, phone } = req.body;
+    const cleanEmail = (email || '').trim().toLowerCase();
 
     try {
-        const existingUser = await User.findOne({ email });
+        const existingUser = await findUserByEmail(cleanEmail);
         if (existingUser) {
             if (existingUser.isVerified) {
                 return res.status(400).json({ success: false, message: 'An account with this email already exists. Please sign in.' });
             } else {
                 // If user registered earlier but never verified OTP, generate a fresh OTP and resend
                 const otp = Math.floor(100000 + Math.random() * 900000).toString();
-                existingUser.otp = otp;
-                existingUser.otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-                if (firstName) existingUser.firstName = firstName;
-                if (lastName) existingUser.lastName = lastName;
-                if (password) existingUser.password = password;
-                if (phone) existingUser.phone = phone;
-                await existingUser.save();
+                const updates = {
+                    otp,
+                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+                };
+                if (firstName) updates.firstName = firstName;
+                if (lastName) updates.lastName = lastName;
+                if (password) updates.password = password;
+                if (phone) updates.phone = phone;
 
-                await sendOTPEmail(email, otp, firstName || existingUser.firstName);
+                await updateUserById(existingUser.id, updates);
+                await sendOTPEmail(cleanEmail, otp, firstName || existingUser.firstName);
 
                 return res.status(200).json({
                     success: true,
@@ -266,10 +284,10 @@ app.post('/api/signup', async (req, res) => {
         const otp = Math.floor(100000 + Math.random() * 900000).toString();
         const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
-        const newUser = await User.create({
+        const newUser = await createUser({
             firstName,
             lastName,
-            email,
+            email: cleanEmail,
             password,
             phone,
             role: 'user',
@@ -278,7 +296,7 @@ app.post('/api/signup', async (req, res) => {
             otpExpiry
         });
 
-        await sendOTPEmail(email, otp, firstName);
+        await sendOTPEmail(cleanEmail, otp, firstName);
 
         res.status(201).json({
             success: true,
@@ -297,7 +315,7 @@ app.post('/api/verify-otp', async (req, res) => {
     const { email, otp } = req.body;
 
     try {
-        const user = await User.findOne({ email });
+        const user = await findUserByEmail(email);
         if (!user) {
             return res.status(404).json({ success: false, message: 'User not found. Please register first.' });
         }
@@ -306,15 +324,16 @@ app.post('/api/verify-otp', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Account is already verified. Please sign in.' });
         }
 
-        if (user.otp !== otp || (user.otpExpiry && user.otpExpiry < Date.now())) {
+        if (user.otp !== otp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             return res.status(400).json({ success: false, message: 'Invalid or expired OTP code. Please try again or resend OTP.' });
         }
 
         // Mark user as verified
-        user.isVerified = true;
-        user.otp = undefined;
-        user.otpExpiry = undefined;
-        await user.save();
+        await updateUserById(user.id, {
+            isVerified: true,
+            otp: null,
+            otpExpiry: null
+        });
 
         res.json({
             success: true,
@@ -339,7 +358,7 @@ app.post('/api/resend-otp', async (req, res) => {
     const { email } = req.body;
 
     try {
-        const user = await User.findOne({ email });
+        const user = await findUserByEmail(email);
         if (!user) {
             return res.status(404).json({ success: false, message: 'User not found.' });
         }
@@ -350,11 +369,12 @@ app.post('/api/resend-otp', async (req, res) => {
 
         // Generate a new 6-digit OTP
         const otp = Math.floor(100000 + Math.random() * 900000).toString();
-        user.otp = otp;
-        user.otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-        await user.save();
+        await updateUserById(user.id, {
+            otp,
+            otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+        });
 
-        await sendOTPEmail(email, otp, user.firstName);
+        await sendOTPEmail(user.email, otp, user.firstName);
 
         res.json({ success: true, message: 'A fresh 6-digit OTP has been sent to your email.' });
     } catch (error) {
@@ -367,7 +387,7 @@ app.post('/api/resend-otp', async (req, res) => {
 // FORGOT PASSWORD (3-STEP OTP VERIFICATION FLOW)
 // ==========================================
 
-// Step 1: Request Password Reset OTP (Only if user exists in MongoDB)
+// Step 1: Request Password Reset OTP
 app.post('/api/forgot-password', async (req, res) => {
     const { email } = req.body;
     const cleanInput = (email || '').trim().toLowerCase();
@@ -377,14 +397,7 @@ app.post('/api/forgot-password', async (req, res) => {
     }
 
     try {
-        const escaped = cleanInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const user = await User.findOne({
-            $or: [
-                { email: cleanInput },
-                { username: cleanInput },
-                { email: { $regex: new RegExp(`^${escaped}$`, 'i') } }
-            ]
-        });
+        const user = await findUserForPasswordReset(cleanInput);
 
         if (!user) {
             return res.status(404).json({
@@ -395,9 +408,10 @@ app.post('/api/forgot-password', async (req, res) => {
 
         // Generate 6-digit Password Reset OTP valid for 10 minutes
         const otp = Math.floor(100000 + Math.random() * 900000).toString();
-        user.otp = otp;
-        user.otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-        await user.save();
+        await updateUserById(user.id, {
+            otp,
+            otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+        });
 
         await sendPasswordResetOTPEmail(user.email, otp, user.firstName || user.username || 'User');
 
@@ -427,12 +441,12 @@ app.post('/api/verify-reset-otp', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email: cleanEmail });
+        const user = await findUserByEmail(cleanEmail);
         if (!user) {
             return res.status(404).json({ success: false, message: 'Account not found.' });
         }
 
-        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && user.otpExpiry < Date.now())) {
+        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             return res.status(400).json({
                 success: false,
                 message: 'Invalid or expired OTP code. Please check your email or request a new OTP.'
@@ -469,24 +483,24 @@ app.post('/api/reset-password', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email: cleanEmail });
+        const user = await findUserByEmail(cleanEmail);
         if (!user) {
             return res.status(404).json({ success: false, message: 'Account not found.' });
         }
 
-        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && user.otpExpiry < Date.now())) {
+        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             return res.status(400).json({
                 success: false,
                 message: 'Your OTP session has expired or is invalid. Please request a new OTP.'
             });
         }
 
-        // Update password (pre-save hook automatically hashes with bcrypt)
-        user.password = newPassword;
-        user.isVerified = true;
-        user.otp = undefined;
-        user.otpExpiry = undefined;
-        await user.save();
+        await updateUserById(user.id, {
+            password: newPassword,
+            isVerified: true,
+            otp: null,
+            otpExpiry: null
+        });
 
         return res.json({
             success: true,
@@ -506,25 +520,16 @@ app.post('/api/reset-password', async (req, res) => {
 app.post('/api/login', async (req, res) => {
     const { username, password } = req.body;
     try {
-        const cleanInput = (username || '').trim().toLowerCase();
-        const escaped = cleanInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        // Find user by email, username, or email prefix before @
-        const user = await User.findOne({
-            $or: [
-                { email: cleanInput },
-                { username: cleanInput },
-                { email: { $regex: new RegExp(`^${escaped}@`, 'i') } }
-            ]
-        });
+        const user = await findUserByLoginIdentifier(username);
 
-        if (user && (await user.matchPassword(password))) {
+        if (user && (await verifyPassword(user, password))) {
             // Check if user account is verified (admin accounts or verified users)
             if (user.role !== 'admin' && user.isVerified === false) {
-                // Generate and send new OTP
                 const otp = Math.floor(100000 + Math.random() * 900000).toString();
-                user.otp = otp;
-                user.otpExpiry = new Date(Date.now() + 10 * 60 * 1000);
-                await user.save();
+                await updateUserById(user.id, {
+                    otp,
+                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+                });
                 await sendOTPEmail(user.email, otp, user.firstName);
 
                 return res.status(401).json({
@@ -534,6 +539,9 @@ app.post('/api/login', async (req, res) => {
                     message: 'Your account is not verified yet. A new OTP has been sent to your email.'
                 });
             }
+
+            // Update lastLogin timestamp (non-blocking)
+            updateUserById(user.id, { lastLogin: new Date() }).catch(() => {});
 
             return res.json({
                 success: true,
@@ -648,10 +656,10 @@ app.delete('/api/articles/:id', async (req, res) => {
 
 // User Management Routes
 
-// Get all users (Admin only role check could be here, but using basic route for now)
+// Get all users (Admin)
 app.get('/api/users', async (req, res) => {
     try {
-        const users = await User.find({}, '-password'); // Exclude passwords
+        const users = await listAllUsersSafe();
         res.json(users);
     } catch (error) {
         res.status(500).json({ message: 'Error fetching users', error: error.message });
@@ -669,11 +677,7 @@ app.post('/api/users', async (req, res) => {
             return res.status(400).json({ message: 'Email address is required' });
         }
 
-        const orConditions = [{ email: cleanEmail }];
-        if (cleanUsername) {
-            orConditions.push({ username: cleanUsername });
-        }
-        const existing = await User.findOne({ $or: orConditions });
+        const existing = await findDuplicateUser({ email: cleanEmail, username: cleanUsername || null });
         if (existing) {
             return res.status(400).json({
                 message: existing.email === cleanEmail
@@ -682,32 +686,22 @@ app.post('/api/users', async (req, res) => {
             });
         }
 
-        const userData = {
+        const newUser = await createUser({
             firstName: (firstName || '').trim(),
             lastName: (lastName || '').trim(),
             email: cleanEmail,
+            username: cleanUsername || undefined,
             phone: (phone || '').trim(),
             role: role || 'user',
             status: 'active',
-            isVerified: true
-        };
-        if (cleanUsername) {
-            userData.username = cleanUsername;
-        }
-        if (password && password.trim()) {
-            userData.password = password.trim();
-        } else {
-            userData.password = '123456';
-        }
+            isVerified: true,
+            password: (password && password.trim()) ? password.trim() : '123456'
+        });
 
-        const newUser = await User.create(userData);
-        const safeUser = newUser.toJSON ? newUser.toJSON() : newUser.toObject();
-        delete safeUser.password;
-        res.status(201).json(safeUser);
+        res.status(201).json(toSafeUser(newUser));
     } catch (error) {
-        if (error.code === 11000) {
-            const field = Object.keys(error.keyPattern || {})[0] || 'field';
-            return res.status(400).json({ message: `A user with this ${field} already exists.` });
+        if (error.code === 11000 || error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: 'A user with this email or username already exists.' });
         }
         res.status(500).json({ message: error.message || 'Error creating user', error: error.message });
     }
@@ -718,24 +712,22 @@ app.put('/api/users/:id', async (req, res) => {
     const { id } = req.params;
     const reqData = { ...req.body };
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid user ID' });
         }
 
-        const existingUser = await User.findById(id);
+        const existingUser = await findUserById(id);
         if (!existingUser) {
             return res.status(404).json({ message: 'User not found' });
         }
 
-        const updateOps = { $set: {} };
-        const unsetOps = {};
-
-        if (reqData.firstName !== undefined) updateOps.$set.firstName = String(reqData.firstName).trim();
-        if (reqData.lastName !== undefined) updateOps.$set.lastName = String(reqData.lastName).trim();
-        if (reqData.phone !== undefined) updateOps.$set.phone = String(reqData.phone).trim();
-        if (reqData.role !== undefined) updateOps.$set.role = reqData.role;
-        if (reqData.status !== undefined) updateOps.$set.status = reqData.status;
-        if (reqData.designation !== undefined) updateOps.$set.designation = reqData.designation;
+        const updates = {};
+        if (reqData.firstName !== undefined) updates.firstName = String(reqData.firstName).trim();
+        if (reqData.lastName !== undefined) updates.lastName = String(reqData.lastName).trim();
+        if (reqData.phone !== undefined) updates.phone = String(reqData.phone).trim();
+        if (reqData.role !== undefined) updates.role = reqData.role;
+        if (reqData.status !== undefined) updates.status = reqData.status;
+        if (reqData.designation !== undefined) updates.designation = reqData.designation;
 
         // Email validation & uniqueness check
         if (reqData.email !== undefined) {
@@ -743,44 +735,36 @@ app.put('/api/users/:id', async (req, res) => {
             if (!cleanEmail) {
                 return res.status(400).json({ message: 'Email address cannot be empty' });
             }
-            const duplicateEmail = await User.findOne({ email: cleanEmail, _id: { $ne: id } });
+            const duplicateEmail = await findDuplicateUser({ email: cleanEmail, excludeId: id });
             if (duplicateEmail) {
                 return res.status(400).json({ message: 'Email address is already in use by another user' });
             }
-            updateOps.$set.email = cleanEmail;
+            updates.email = cleanEmail;
         }
 
-        // Username handling: if provided and not empty, check uniqueness; if blank, unset it so sparse index doesn't conflict
+        // Username handling
         if (reqData.username !== undefined) {
             const cleanUsername = String(reqData.username).trim().toLowerCase();
             if (cleanUsername) {
-                const duplicateUsername = await User.findOne({ username: cleanUsername, _id: { $ne: id } });
+                const duplicateUsername = await findDuplicateUser({ username: cleanUsername, excludeId: id });
                 if (duplicateUsername) {
                     return res.status(400).json({ message: 'Username is already taken by another user' });
                 }
-                updateOps.$set.username = cleanUsername;
+                updates.username = cleanUsername;
             } else {
-                // Remove username field so sparse index avoids duplicate empty string errors
-                unsetOps.username = 1;
+                updates.username = '';
             }
         }
 
-        // Password hashing
         if (reqData.password && String(reqData.password).trim()) {
-            const salt = await bcrypt.genSalt(10);
-            updateOps.$set.password = await bcrypt.hash(String(reqData.password).trim(), salt);
+            updates.password = String(reqData.password).trim();
         }
 
-        if (Object.keys(unsetOps).length > 0) {
-            updateOps.$unset = unsetOps;
-        }
-
-        const updatedUser = await User.findByIdAndUpdate(id, updateOps, { new: true, runValidators: true }).select('-password');
-        res.json(updatedUser);
+        const updatedUser = await updateUserById(id, updates);
+        res.json(toSafeUser(updatedUser));
     } catch (error) {
-        if (error.code === 11000) {
-            const field = Object.keys(error.keyPattern || {})[0] || 'field';
-            return res.status(400).json({ message: `A user with this ${field} already exists.` });
+        if (error.code === 11000 || error.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: 'A user with this email or username already exists.' });
         }
         res.status(500).json({ message: error.message || 'Error updating user', error: error.message });
     }
@@ -790,10 +774,10 @@ app.put('/api/users/:id', async (req, res) => {
 app.delete('/api/users/:id', async (req, res) => {
     const { id } = req.params;
     try {
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid user ID' });
         }
-        await User.findByIdAndDelete(id);
+        await deleteUserById(id);
         res.json({ message: 'User deleted successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Error deleting user', error: error.message });
@@ -812,7 +796,7 @@ app.get('/api/user/profile', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email }).select('-password -otp -otpExpiry');
+        const user = await findUserByEmail(email);
         if (!user) {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
@@ -830,7 +814,7 @@ app.get('/api/user/profile', async (req, res) => {
 
         res.json({
             success: true,
-            user,
+            user: toSafeUser(user),
             articles: userArticles,
             purchases: userPurchases,
             stats: {
@@ -858,14 +842,10 @@ app.put('/api/user/preferences', async (req, res) => {
             ? enabledModules.filter(m => ['khatakit', 'cslocker', 'hub'].includes(m))
             : [];
 
-        const updatedUser = await User.findOneAndUpdate(
-            { email },
-            {
-                enabledModules: cleanModules,
-                hasChosenPreferences: true
-            },
-            { new: true }
-        ).select('-password -otp -otpExpiry');
+        const updatedUser = await updateUserByEmail(email, {
+            enabledModules: cleanModules,
+            hasChosenPreferences: true
+        });
 
         if (!updatedUser) {
             return res.status(404).json({ success: false, message: 'User not found' });
@@ -897,24 +877,20 @@ app.put('/api/user/profile', async (req, res) => {
     }
 
     try {
-        const updatedUser = await User.findOneAndUpdate(
-            { email },
-            { 
-                firstName, 
-                lastName, 
-                phone, 
-                designation, 
-                bio, 
-                socialLinks: socialLinks || {} 
-            },
-            { new: true }
-        ).select('-password -otp -otpExpiry');
+        const updatedUser = await updateUserByEmail(email, {
+            firstName,
+            lastName,
+            phone,
+            designation,
+            bio,
+            socialLinks: socialLinks || {}
+        });
 
         if (!updatedUser) {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
 
-        res.json({ success: true, message: 'Profile updated successfully!', user: updatedUser });
+        res.json({ success: true, message: 'Profile updated successfully!', user: toSafeUser(updatedUser) });
     } catch (error) {
         console.error('Error updating user profile:', error);
         res.status(500).json({ success: false, message: 'Error updating profile', error: error.message });
@@ -933,18 +909,17 @@ app.put('/api/user/change-password', async (req, res) => {
     }
 
     try {
-        const user = await User.findOne({ email });
+        const user = await findUserByEmail(email);
         if (!user) {
             return res.status(404).json({ success: false, message: 'User not found' });
         }
 
-        const isMatch = await user.matchPassword(currentPassword);
+        const isMatch = await verifyPassword(user, currentPassword);
         if (!isMatch) {
             return res.status(400).json({ success: false, message: 'Current password is incorrect' });
         }
 
-        user.password = newPassword;
-        await user.save(); // Pre-save hook hashes with bcrypt automatically
+        await updateUserById(user.id, { password: newPassword });
 
         res.json({ success: true, message: 'Password changed successfully! Please use your new password next time.' });
     } catch (error) {

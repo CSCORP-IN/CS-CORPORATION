@@ -13,6 +13,7 @@ import {
     KhataKitInvestment,
     KhataKitMonthlyPayment
 } from '../models/KhataKit.js';
+import { getPool, isMySQLConnected, generateId } from '../db/mysql.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -138,6 +139,22 @@ function getMonthlyEquivalent(expense) {
 
 // Ensure default settings exist for the user (no dummy data by default)
 async function ensureUserSettings(userId) {
+    if (isMySQLConnected()) {
+        try {
+            const pool = getPool();
+            for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
+                await pool.execute(
+                    `INSERT IGNORE INTO khatakit_settings (id, user_id, setting_key, setting_value)
+                     VALUES (?, ?, ?, ?)`,
+                    [generateId(), userId, k, String(v)]
+                );
+            }
+        } catch (err) {
+            console.error('KhataKit MySQL user settings init error:', err.message);
+        }
+        return;
+    }
+
     if (isMongoConnected()) {
         try {
             // Clean up any legacy un-scoped records without user_id once
@@ -168,6 +185,86 @@ async function ensureUserSettings(userId) {
 // Fetch raw data for a specific user & month
 async function getRawStateForMonth(userId, selectedMonth) {
     await ensureUserSettings(userId);
+
+    if (isMySQLConnected()) {
+        const pool = getPool();
+        const [
+            [settingsRows],
+            [cardsRows],
+            [emisRows],
+            [fixedRows],
+            [spendsRows],
+            [incomesRows],
+            [investmentsRows],
+            [paymentsRows]
+        ] = await Promise.all([
+            pool.execute('SELECT setting_key, setting_value FROM khatakit_settings WHERE user_id = ?', [userId]),
+            pool.execute('SELECT * FROM khatakit_cards WHERE user_id = ? ORDER BY created_at ASC', [userId]),
+            pool.execute('SELECT * FROM khatakit_emis WHERE user_id = ? ORDER BY due_day ASC, created_at ASC', [userId]),
+            pool.execute('SELECT * FROM khatakit_fixed_expenses WHERE user_id = ? ORDER BY due_day ASC, created_at ASC', [userId]),
+            pool.execute('SELECT * FROM khatakit_card_spends WHERE user_id = ? AND month = ? ORDER BY spend_date DESC, created_at DESC', [userId, selectedMonth]),
+            pool.execute('SELECT * FROM khatakit_incomes WHERE user_id = ? AND month = ? ORDER BY income_date DESC, created_at DESC', [userId, selectedMonth]),
+            pool.execute('SELECT * FROM khatakit_investments WHERE user_id = ? ORDER BY created_at DESC', [userId]),
+            pool.execute('SELECT * FROM khatakit_monthly_payments WHERE user_id = ? AND month = ?', [userId, selectedMonth])
+        ]);
+
+        const settings = { ...DEFAULT_SETTINGS };
+        for (const s of settingsRows) settings[s.setting_key] = s.setting_value;
+
+        return {
+            settings,
+            cards: cardsRows.map(c => ({
+                ...c,
+                id: String(c.id),
+                credit_limit: Number(c.credit_limit) || 0,
+                billing_day: Number(c.billing_day) || 15,
+                due_day: Number(c.due_day) || 5
+            })),
+            emisRaw: emisRows.map(e => ({
+                ...e,
+                id: String(e.id),
+                total_principal: Number(e.total_principal) || 0,
+                monthly_emi: Number(e.monthly_emi) || 0,
+                interest_rate: Number(e.interest_rate) || 0,
+                processing_fee: Number(e.processing_fee) || 0,
+                total_months: Number(e.total_months) || 6,
+                due_day: Number(e.due_day) || 5
+            })),
+            fixedRaw: fixedRows.map(f => ({
+                ...f,
+                id: String(f.id),
+                amount: Number(f.amount) || 0,
+                due_day: Number(f.due_day) || 5,
+                auto_pay: Boolean(f.auto_pay),
+                active: Boolean(f.active)
+            })),
+            spendsRaw: spendsRows.map(s => ({
+                ...s,
+                id: String(s.id),
+                amount: Number(s.amount) || 0
+            })),
+            incomesRaw: incomesRows.map(inc => ({
+                ...inc,
+                id: String(inc.id),
+                amount: Number(inc.amount) || 0
+            })),
+            investmentsRaw: investmentsRows.map(inv => ({
+                ...inv,
+                id: String(inv.id),
+                monthly_sip_amount: Number(inv.monthly_sip_amount) || 0,
+                total_invested: Number(inv.total_invested) || 0,
+                current_value: Number(inv.current_value) || 0,
+                expected_return_rate: Number(inv.expected_return_rate) || 12,
+                sip_day: Number(inv.sip_day) || 5
+            })),
+            paymentsRaw: paymentsRows.map(p => ({
+                ...p,
+                id: String(p.id),
+                paid_amount: Number(p.paid_amount) || 0,
+                is_paid: Boolean(p.is_paid)
+            }))
+        };
+    }
 
     if (isMongoConnected()) {
         const [settingsDocs, cardsDocs, emisDocs, fixedDocs, spendsDocs, incomesDocs, investmentsDocs, paymentsDocs] = await Promise.all([
@@ -539,7 +636,18 @@ router.post('/settings', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const body = req.body || {};
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            for (const [k, v] of Object.entries(body)) {
+                if (k === 'user_id') continue;
+                await pool.execute(
+                    `INSERT INTO khatakit_settings (id, user_id, setting_key, setting_value)
+                     VALUES (?, ?, ?, ?)
+                     ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                    [generateId(), userId, k, String(v)]
+                );
+            }
+        } else if (isMongoConnected()) {
             for (const [k, v] of Object.entries(body)) {
                 if (k === 'user_id') continue;
                 await KhataKitSetting.updateOne(
@@ -580,7 +688,20 @@ router.post('/cards', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_cards (
+                    id, user_id, name, bank, last4, card_type, credit_limit, billing_day, due_day, color, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, cardData.user_id, cardData.name, cardData.bank, cardData.last4,
+                    cardData.card_type, cardData.credit_limit, cardData.billing_day,
+                    cardData.due_day, cardData.color, cardData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitCard.create(cardData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -612,7 +733,19 @@ router.put('/cards/:id', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute(
+                `UPDATE khatakit_cards
+                 SET name = ?, bank = ?, last4 = ?, card_type = ?, credit_limit = ?,
+                     billing_day = ?, due_day = ?, color = ?, notes = ?
+                 WHERE id = ? AND user_id = ?`,
+                [
+                    updateData.name, updateData.bank, updateData.last4, updateData.card_type,
+                    updateData.credit_limit, updateData.billing_day, updateData.due_day,
+                    updateData.color, updateData.notes, String(id), userId
+                ]
+            );
+        } else if (isMongoConnected()) {
             await KhataKitCard.findOneAndUpdate({ _id: id, user_id: userId }, updateData);
         } else {
             const userStore = getUserFallback(userId);
@@ -632,7 +765,16 @@ router.delete('/cards/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            await Promise.all([
+                pool.execute('DELETE FROM khatakit_cards WHERE id = ? AND user_id = ?', [String(id), userId]),
+                pool.execute('UPDATE khatakit_emis SET card_id = NULL WHERE user_id = ? AND card_id = ?', [userId, String(id)]),
+                pool.execute('UPDATE khatakit_fixed_expenses SET card_id = NULL WHERE user_id = ? AND card_id = ?', [userId, String(id)]),
+                pool.execute('DELETE FROM khatakit_card_spends WHERE user_id = ? AND card_id = ?', [userId, String(id)]),
+                pool.execute("DELETE FROM khatakit_monthly_payments WHERE user_id = ? AND item_type = 'card_bill' AND item_id = ?", [userId, String(id)])
+            ]);
+        } else if (isMongoConnected()) {
             await Promise.all([
                 KhataKitCard.findOneAndDelete({ _id: id, user_id: userId }),
                 KhataKitEmi.updateMany({ user_id: userId, card_id: String(id) }, { $set: { card_id: null } }),
@@ -675,7 +817,22 @@ router.post('/emis', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_emis (
+                    id, user_id, title, card_id, category, total_principal, monthly_emi,
+                    interest_rate, processing_fee, total_months, start_month, due_day, status, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, emiData.user_id, emiData.title, emiData.card_id, emiData.category,
+                    emiData.total_principal, emiData.monthly_emi, emiData.interest_rate,
+                    emiData.processing_fee, emiData.total_months, emiData.start_month,
+                    emiData.due_day, emiData.status, emiData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitEmi.create(emiData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -710,7 +867,21 @@ router.put('/emis/:id', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute(
+                `UPDATE khatakit_emis
+                 SET title = ?, card_id = ?, category = ?, total_principal = ?, monthly_emi = ?,
+                     interest_rate = ?, processing_fee = ?, total_months = ?, start_month = ?,
+                     due_day = ?, status = ?, notes = ?
+                 WHERE id = ? AND user_id = ?`,
+                [
+                    updateData.title, updateData.card_id, updateData.category,
+                    updateData.total_principal, updateData.monthly_emi, updateData.interest_rate,
+                    updateData.processing_fee, updateData.total_months, updateData.start_month,
+                    updateData.due_day, updateData.status, updateData.notes, String(id), userId
+                ]
+            );
+        } else if (isMongoConnected()) {
             await KhataKitEmi.findOneAndUpdate({ _id: id, user_id: userId }, updateData);
         } else {
             const userStore = getUserFallback(userId);
@@ -730,7 +901,13 @@ router.delete('/emis/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            await Promise.all([
+                pool.execute('DELETE FROM khatakit_emis WHERE id = ? AND user_id = ?', [String(id), userId]),
+                pool.execute("DELETE FROM khatakit_monthly_payments WHERE user_id = ? AND item_type = 'emi' AND item_id = ?", [userId, String(id)])
+            ]);
+        } else if (isMongoConnected()) {
             await Promise.all([
                 KhataKitEmi.findOneAndDelete({ _id: id, user_id: userId }),
                 KhataKitMonthlyPayment.deleteMany({ user_id: userId, item_type: 'emi', item_id: String(id) })
@@ -770,7 +947,22 @@ router.post('/fixed', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_fixed_expenses (
+                    id, user_id, title, category, amount, frequency, start_month, due_day,
+                    payment_method, card_id, investment_id, auto_pay, active, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, fixedData.user_id, fixedData.title, fixedData.category, fixedData.amount,
+                    fixedData.frequency, fixedData.start_month, fixedData.due_day,
+                    fixedData.payment_method, fixedData.card_id, fixedData.investment_id,
+                    fixedData.auto_pay ? 1 : 0, fixedData.active ? 1 : 0, fixedData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitFixedExpense.create(fixedData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -805,7 +997,22 @@ router.put('/fixed/:id', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute(
+                `UPDATE khatakit_fixed_expenses
+                 SET title = ?, category = ?, amount = ?, frequency = ?, start_month = ?,
+                     due_day = ?, payment_method = ?, card_id = ?, investment_id = ?,
+                     auto_pay = ?, active = ?, notes = ?
+                 WHERE id = ? AND user_id = ?`,
+                [
+                    updateData.title, updateData.category, updateData.amount, updateData.frequency,
+                    updateData.start_month, updateData.due_day, updateData.payment_method,
+                    updateData.card_id, updateData.investment_id,
+                    updateData.auto_pay ? 1 : 0, updateData.active ? 1 : 0, updateData.notes,
+                    String(id), userId
+                ]
+            );
+        } else if (isMongoConnected()) {
             await KhataKitFixedExpense.findOneAndUpdate({ _id: id, user_id: userId }, updateData);
         } else {
             const userStore = getUserFallback(userId);
@@ -825,7 +1032,13 @@ router.delete('/fixed/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            await Promise.all([
+                pool.execute('DELETE FROM khatakit_fixed_expenses WHERE id = ? AND user_id = ?', [String(id), userId]),
+                pool.execute("DELETE FROM khatakit_monthly_payments WHERE user_id = ? AND item_type = 'fixed' AND item_id = ?", [userId, String(id)])
+            ]);
+        } else if (isMongoConnected()) {
             await Promise.all([
                 KhataKitFixedExpense.findOneAndDelete({ _id: id, user_id: userId }),
                 KhataKitMonthlyPayment.deleteMany({ user_id: userId, item_type: 'fixed', item_id: String(id) })
@@ -864,7 +1077,20 @@ router.post('/spends', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_card_spends (
+                    id, user_id, card_id, payment_method, title, category, amount, month, spend_date, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, spendData.user_id, spendData.card_id, spendData.payment_method,
+                    spendData.title, spendData.category, spendData.amount, spendData.month,
+                    spendData.spend_date, spendData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitCardSpend.create(spendData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -883,7 +1109,9 @@ router.delete('/spends/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute('DELETE FROM khatakit_card_spends WHERE id = ? AND user_id = ?', [String(id), userId]);
+        } else if (isMongoConnected()) {
             await KhataKitCardSpend.findOneAndDelete({ _id: id, user_id: userId });
         } else {
             const userStore = getUserFallback(userId);
@@ -912,7 +1140,20 @@ router.post('/incomes', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_incomes (
+                    id, user_id, title, category, amount, month, income_date, payment_mode, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, incomeData.user_id, incomeData.title, incomeData.category,
+                    incomeData.amount, incomeData.month, incomeData.income_date,
+                    incomeData.payment_mode, incomeData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitIncome.create(incomeData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -931,7 +1172,9 @@ router.delete('/incomes/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute('DELETE FROM khatakit_incomes WHERE id = ? AND user_id = ?', [String(id), userId]);
+        } else if (isMongoConnected()) {
             await KhataKitIncome.findOneAndDelete({ _id: id, user_id: userId });
         } else {
             const userStore = getUserFallback(userId);
@@ -970,7 +1213,23 @@ router.post('/investments', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const newId = generateId();
+            await getPool().execute(
+                `INSERT INTO khatakit_investments (
+                    id, user_id, title, asset_type, investment_mode, monthly_sip_amount,
+                    total_invested, current_value, expected_return_rate, platform,
+                    sip_day, start_date, status, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    newId, invData.user_id, invData.title, invData.asset_type,
+                    invData.investment_mode, invData.monthly_sip_amount, invData.total_invested,
+                    invData.current_value, invData.expected_return_rate, invData.platform,
+                    invData.sip_day, invData.start_date, invData.status, invData.notes
+                ]
+            );
+            return res.status(201).json({ id: newId });
+        } else if (isMongoConnected()) {
             const created = await KhataKitInvestment.create(invData);
             return res.status(201).json({ id: created._id.toString() });
         } else {
@@ -1010,7 +1269,21 @@ router.put('/investments/:id', async (req, res) => {
             notes: b.notes || ''
         };
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute(
+                `UPDATE khatakit_investments
+                 SET title = ?, asset_type = ?, investment_mode = ?, monthly_sip_amount = ?,
+                     total_invested = ?, current_value = ?, expected_return_rate = ?, platform = ?,
+                     sip_day = ?, start_date = ?, status = ?, notes = ?
+                 WHERE id = ? AND user_id = ?`,
+                [
+                    updateData.title, updateData.asset_type, updateData.investment_mode,
+                    updateData.monthly_sip_amount, updateData.total_invested, updateData.current_value,
+                    updateData.expected_return_rate, updateData.platform, updateData.sip_day,
+                    updateData.start_date, updateData.status, updateData.notes, String(id), userId
+                ]
+            );
+        } else if (isMongoConnected()) {
             await KhataKitInvestment.findOneAndUpdate({ _id: id, user_id: userId }, updateData);
         } else {
             const userStore = getUserFallback(userId);
@@ -1030,7 +1303,9 @@ router.delete('/investments/:id', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const { id } = req.params;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute('DELETE FROM khatakit_investments WHERE id = ? AND user_id = ?', [String(id), userId]);
+        } else if (isMongoConnected()) {
             await KhataKitInvestment.findOneAndDelete({ _id: id, user_id: userId });
         } else {
             const userStore = getUserFallback(userId);
@@ -1056,7 +1331,19 @@ router.post('/payments/toggle', async (req, res) => {
         const paidDate = isPaid ? (b.paid_date || new Date().toISOString().slice(0, 10)) : '';
         const notes = b.notes || '';
 
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            await getPool().execute(
+                `INSERT INTO khatakit_monthly_payments (
+                    id, user_id, month, item_type, item_id, paid_amount, is_paid, paid_date, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    paid_amount = VALUES(paid_amount),
+                    is_paid = VALUES(is_paid),
+                    paid_date = VALUES(paid_date),
+                    notes = VALUES(notes)`,
+                [generateId(), userId, month, itemType, itemId, paidAmount, isPaid ? 1 : 0, paidDate, notes]
+            );
+        } else if (isMongoConnected()) {
             await KhataKitMonthlyPayment.updateOne(
                 { user_id: userId, month, item_type: itemType, item_id: itemId },
                 {
@@ -1120,7 +1407,19 @@ router.post('/payments/pay-card', async (req, res) => {
         }
 
         const upsertPayment = async (itemType, itemId, paidAmount, noteText) => {
-            if (isMongoConnected()) {
+            if (isMySQLConnected()) {
+                await getPool().execute(
+                    `INSERT INTO khatakit_monthly_payments (
+                        id, user_id, month, item_type, item_id, paid_amount, is_paid, paid_date, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE
+                        paid_amount = VALUES(paid_amount),
+                        is_paid = VALUES(is_paid),
+                        paid_date = VALUES(paid_date),
+                        notes = VALUES(notes)`,
+                    [generateId(), userId, month, itemType, String(itemId), Number(paidAmount) || 0, isPaid ? 1 : 0, today, noteText]
+                );
+            } else if (isMongoConnected()) {
                 await KhataKitMonthlyPayment.updateOne(
                     { user_id: userId, month, item_type: itemType, item_id: String(itemId) },
                     {
@@ -1171,7 +1470,7 @@ router.post('/payments/pay-card', async (req, res) => {
         }
         await upsertPayment('card_bill', cardId, cardSummary.statement_total, 'Full card statement');
 
-        if (!isMongoConnected()) saveLocalStore();
+        if (!isMySQLConnected() && !isMongoConnected()) saveLocalStore();
         return res.json({ ok: true });
     } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -1183,13 +1482,51 @@ router.get('/backup/export', async (req, res) => {
     try {
         const userId = req.khataUserId;
         await ensureUserSettings(userId);
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            const [
+                [settings],
+                [cards],
+                [emis],
+                [fixed_expenses],
+                [card_spends],
+                [incomes],
+                [investments],
+                [monthly_payments]
+            ] = await Promise.all([
+                pool.execute('SELECT setting_key, setting_value FROM khatakit_settings WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_cards WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_emis WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_fixed_expenses WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_card_spends WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_incomes WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_investments WHERE user_id = ?', [userId]),
+                pool.execute('SELECT * FROM khatakit_monthly_payments WHERE user_id = ?', [userId])
+            ]);
+            return res.json({
+                exported_at: new Date().toISOString(),
+                user_id: userId,
+                database: 'Hostinger MySQL',
+                settings: settings.map(s => ({ key: s.setting_key, value: s.setting_value })),
+                cards,
+                emis,
+                fixed_expenses: fixed_expenses.map(f => ({ ...f, auto_pay: Boolean(f.auto_pay), active: Boolean(f.active) })),
+                card_spends,
+                incomes,
+                investments,
+                monthly_payments: monthly_payments.map(p => ({ ...p, is_paid: Boolean(p.is_paid) }))
+            });
+        }
+
         if (isMongoConnected()) {
-            const [settings, cards, emis, fixed_expenses, card_spends, monthly_payments] = await Promise.all([
+            const [settings, cards, emis, fixed_expenses, card_spends, incomes, investments, monthly_payments] = await Promise.all([
                 KhataKitSetting.find({ user_id: userId }),
                 KhataKitCard.find({ user_id: userId }),
                 KhataKitEmi.find({ user_id: userId }),
                 KhataKitFixedExpense.find({ user_id: userId }),
                 KhataKitCardSpend.find({ user_id: userId }),
+                KhataKitIncome.find({ user_id: userId }),
+                KhataKitInvestment.find({ user_id: userId }),
                 KhataKitMonthlyPayment.find({ user_id: userId })
             ]);
             return res.json({
@@ -1201,6 +1538,8 @@ router.get('/backup/export', async (req, res) => {
                 emis: emis.map(e => e.toJSON()),
                 fixed_expenses: fixed_expenses.map(f => f.toJSON()),
                 card_spends: card_spends.map(s => s.toJSON()),
+                incomes: incomes.map(i => i.toJSON()),
+                investments: investments.map(i => i.toJSON()),
                 monthly_payments: monthly_payments.map(p => p.toJSON())
             });
         }
@@ -1215,6 +1554,8 @@ router.get('/backup/export', async (req, res) => {
             emis: userStore.emis,
             fixed_expenses: userStore.fixed_expenses,
             card_spends: userStore.card_spends,
+            incomes: userStore.incomes || [],
+            investments: userStore.investments || [],
             monthly_payments: userStore.monthly_payments
         });
     } catch (err) {
@@ -1226,6 +1567,178 @@ router.post('/backup/import', async (req, res) => {
     try {
         const userId = req.khataUserId;
         const b = req.body || {};
+
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            await Promise.all([
+                pool.execute('DELETE FROM khatakit_monthly_payments WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_card_spends WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_incomes WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_investments WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_emis WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_fixed_expenses WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_cards WHERE user_id = ?', [userId])
+            ]);
+
+            if (Array.isArray(b.settings)) {
+                for (const s of b.settings) {
+                    if (s && s.key) {
+                        await pool.execute(
+                            `INSERT INTO khatakit_settings (id, user_id, setting_key, setting_value)
+                             VALUES (?, ?, ?, ?)
+                             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)`,
+                            [generateId(), userId, s.key, String(s.value ?? '')]
+                        );
+                    }
+                }
+            }
+
+            const cardIdMap = new Map();
+            const emiIdMap = new Map();
+            const fixedIdMap = new Map();
+            const invIdMap = new Map();
+
+            if (Array.isArray(b.cards)) {
+                for (const c of b.cards) {
+                    const newId = generateId();
+                    await pool.execute(
+                        `INSERT INTO khatakit_cards (
+                            id, user_id, name, bank, last4, card_type, credit_limit, billing_day, due_day, color, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            newId, userId, c.name || 'Unnamed Card', c.bank || '', c.last4 || '',
+                            c.card_type || 'Credit Card', Number(c.credit_limit) || 0,
+                            Number(c.billing_day) || 15, Number(c.due_day) || 5,
+                            c.color || '#f97316', c.notes || ''
+                        ]
+                    );
+                    if (c.id !== undefined) cardIdMap.set(String(c.id), newId);
+                }
+            }
+
+            if (Array.isArray(b.investments)) {
+                for (const inv of b.investments) {
+                    const newId = generateId();
+                    await pool.execute(
+                        `INSERT INTO khatakit_investments (
+                            id, user_id, title, asset_type, investment_mode, monthly_sip_amount,
+                            total_invested, current_value, expected_return_rate, platform,
+                            sip_day, start_date, status, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            newId, userId, inv.title || 'Investment', inv.asset_type || 'Mutual Fund / SIP',
+                            inv.investment_mode || 'SIP (Monthly)', Number(inv.monthly_sip_amount) || 0,
+                            Number(inv.total_invested) || 0, Number(inv.current_value) || 0,
+                            Number(inv.expected_return_rate) || 12, inv.platform || '',
+                            Number(inv.sip_day) || 5, inv.start_date || '', inv.status || 'active', inv.notes || ''
+                        ]
+                    );
+                    if (inv.id !== undefined) invIdMap.set(String(inv.id), newId);
+                }
+            }
+
+            if (Array.isArray(b.emis)) {
+                for (const e of b.emis) {
+                    const newId = generateId();
+                    const mappedCardId = e.card_id ? (cardIdMap.get(String(e.card_id)) || String(e.card_id)) : null;
+                    await pool.execute(
+                        `INSERT INTO khatakit_emis (
+                            id, user_id, title, card_id, category, total_principal, monthly_emi,
+                            interest_rate, processing_fee, total_months, start_month, due_day, status, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            newId, userId, e.title || 'EMI', mappedCardId, e.category || 'Electronics',
+                            Number(e.total_principal) || 0, Number(e.monthly_emi) || 0,
+                            Number(e.interest_rate) || 0, Number(e.processing_fee) || 0,
+                            Number(e.total_months) || 6, e.start_month || '2026-11',
+                            Number(e.due_day) || 5, e.status || 'active', e.notes || ''
+                        ]
+                    );
+                    if (e.id !== undefined) emiIdMap.set(String(e.id), newId);
+                }
+            }
+
+            if (Array.isArray(b.fixed_expenses)) {
+                for (const f of b.fixed_expenses) {
+                    const newId = generateId();
+                    const mappedCardId = f.card_id ? (cardIdMap.get(String(f.card_id)) || String(f.card_id)) : null;
+                    const mappedInvId = f.investment_id ? (invIdMap.get(String(f.investment_id)) || String(f.investment_id)) : null;
+                    await pool.execute(
+                        `INSERT INTO khatakit_fixed_expenses (
+                            id, user_id, title, category, amount, frequency, start_month, due_day,
+                            payment_method, card_id, investment_id, auto_pay, active, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            newId, userId, f.title || 'Fixed Expense', f.category || 'Rent & Housing',
+                            Number(f.amount) || 0, f.frequency || 'monthly', f.start_month || '2026-01',
+                            Number(f.due_day) || 5, f.payment_method || 'UPI / Bank Transfer',
+                            mappedCardId, mappedInvId, f.auto_pay ? 1 : 0,
+                            f.active !== undefined ? (f.active ? 1 : 0) : 1, f.notes || ''
+                        ]
+                    );
+                    if (f.id !== undefined) fixedIdMap.set(String(f.id), newId);
+                }
+            }
+
+            if (Array.isArray(b.card_spends)) {
+                for (const s of b.card_spends) {
+                    const mappedCardId = s.card_id ? (cardIdMap.get(String(s.card_id)) || String(s.card_id)) : null;
+                    await pool.execute(
+                        `INSERT INTO khatakit_card_spends (
+                            id, user_id, card_id, payment_method, title, category, amount, month, spend_date, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            generateId(), userId, mappedCardId,
+                            s.payment_method || (mappedCardId ? 'Credit Card' : 'UPI / Cash / Bank'),
+                            s.title || 'Card Spend', s.category || 'Shopping',
+                            Number(s.amount) || 0, s.month || '2026-11', s.spend_date || '', s.notes || ''
+                        ]
+                    );
+                }
+            }
+
+            if (Array.isArray(b.incomes)) {
+                for (const inc of b.incomes) {
+                    await pool.execute(
+                        `INSERT INTO khatakit_incomes (
+                            id, user_id, title, category, amount, month, income_date, payment_mode, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            generateId(), userId, inc.title || 'Income', inc.category || 'Salary / Business',
+                            Number(inc.amount) || 0, inc.month || '2026-11', inc.income_date || '',
+                            inc.payment_mode || 'Bank / UPI', inc.notes || ''
+                        ]
+                    );
+                }
+            }
+
+            if (Array.isArray(b.monthly_payments)) {
+                for (const p of b.monthly_payments) {
+                    let mappedItemId = String(p.item_id);
+                    if (p.item_type === 'emi' && emiIdMap.has(mappedItemId)) mappedItemId = emiIdMap.get(mappedItemId);
+                    if (p.item_type === 'fixed' && fixedIdMap.has(mappedItemId)) mappedItemId = fixedIdMap.get(mappedItemId);
+                    if (p.item_type === 'card_bill' && cardIdMap.has(mappedItemId)) mappedItemId = cardIdMap.get(mappedItemId);
+
+                    await pool.execute(
+                        `INSERT INTO khatakit_monthly_payments (
+                            id, user_id, month, item_type, item_id, paid_amount, is_paid, paid_date, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                            paid_amount = VALUES(paid_amount),
+                            is_paid = VALUES(is_paid),
+                            paid_date = VALUES(paid_date),
+                            notes = VALUES(notes)`,
+                        [
+                            generateId(), userId, p.month, p.item_type, mappedItemId,
+                            Number(p.paid_amount) || 0, p.is_paid ? 1 : 0, p.paid_date || '', p.notes || ''
+                        ]
+                    );
+                }
+            }
+
+            return res.json({ ok: true });
+        }
+
         if (isMongoConnected()) {
             await Promise.all([
                 KhataKitMonthlyPayment.deleteMany({ user_id: userId }),
@@ -1376,10 +1889,23 @@ router.post('/backup/import', async (req, res) => {
 router.post('/backup/clear-all', async (req, res) => {
     try {
         const userId = req.khataUserId;
-        if (isMongoConnected()) {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            await Promise.all([
+                pool.execute('DELETE FROM khatakit_monthly_payments WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_card_spends WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_incomes WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_investments WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_emis WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_fixed_expenses WHERE user_id = ?', [userId]),
+                pool.execute('DELETE FROM khatakit_cards WHERE user_id = ?', [userId])
+            ]);
+        } else if (isMongoConnected()) {
             await Promise.all([
                 KhataKitMonthlyPayment.deleteMany({ user_id: userId }),
                 KhataKitCardSpend.deleteMany({ user_id: userId }),
+                KhataKitIncome.deleteMany({ user_id: userId }),
+                KhataKitInvestment.deleteMany({ user_id: userId }),
                 KhataKitEmi.deleteMany({ user_id: userId }),
                 KhataKitFixedExpense.deleteMany({ user_id: userId }),
                 KhataKitCard.deleteMany({ user_id: userId })
@@ -1390,6 +1916,8 @@ router.post('/backup/clear-all', async (req, res) => {
             userStore.emis = [];
             userStore.fixed_expenses = [];
             userStore.card_spends = [];
+            userStore.incomes = [];
+            userStore.investments = [];
             userStore.monthly_payments = [];
             saveLocalStore();
         }

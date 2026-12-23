@@ -1,0 +1,290 @@
+import mysql from 'mysql2/promise';
+import crypto from 'crypto';
+
+let pool = null;
+let mysqlReady = false;
+let lastMysqlError = null;
+let initPromise = null;
+
+export const generateId = () => crypto.randomBytes(12).toString('hex');
+
+export const toMysqlDateTime = (value) => {
+    if (!value) return null;
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 19).replace('T', ' ');
+};
+
+export const parseJsonSafe = (value, fallback) => {
+    if (value === null || value === undefined || value === '') return fallback;
+    if (typeof value === 'object') return value;
+    try {
+        return JSON.parse(value);
+    } catch {
+        return fallback;
+    }
+};
+
+export const isMySQLConfigured = () => {
+    return Boolean(
+        process.env.MYSQL_DATABASE &&
+        process.env.MYSQL_USER &&
+        process.env.MYSQL_PASSWORD
+    );
+};
+
+export const isMySQLConnected = () => mysqlReady && pool !== null;
+
+export const getPool = () => {
+    if (!pool || !mysqlReady) {
+        throw new Error('MySQL pool is not initialized.');
+    }
+    return pool;
+};
+
+export const getMySQLStatus = () => ({
+    configured: isMySQLConfigured(),
+    connected: isMySQLConnected(),
+    host: process.env.MYSQL_HOST || '127.0.0.1',
+    port: Number(process.env.MYSQL_PORT || 3306),
+    database: process.env.MYSQL_DATABASE || null,
+    error: lastMysqlError
+});
+
+const SCHEMA_STATEMENTS = [
+    `CREATE TABLE IF NOT EXISTS system_migrations (
+        name VARCHAR(120) NOT NULL PRIMARY KEY,
+        details TEXT NULL,
+        applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS users (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        first_name VARCHAR(150) NOT NULL DEFAULT '',
+        last_name VARCHAR(150) NOT NULL DEFAULT '',
+        email VARCHAR(191) NOT NULL,
+        username VARCHAR(150) NULL,
+        password VARCHAR(255) NOT NULL,
+        phone VARCHAR(50) NOT NULL DEFAULT '',
+        avatar TEXT NULL,
+        designation VARCHAR(255) NOT NULL DEFAULT 'Technical Contributor',
+        bio TEXT NULL,
+        role ENUM('user', 'contributor', 'moderator', 'admin') NOT NULL DEFAULT 'user',
+        status ENUM('active', 'pending', 'suspended', 'inactive') NOT NULL DEFAULT 'active',
+        enabled_modules TEXT NULL,
+        has_chosen_preferences TINYINT(1) NOT NULL DEFAULT 0,
+        is_verified TINYINT(1) NOT NULL DEFAULT 0,
+        otp VARCHAR(20) NULL,
+        otp_expiry DATETIME NULL,
+        last_login DATETIME NULL,
+        social_links TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_users_email (email),
+        UNIQUE KEY uq_users_username (username),
+        KEY idx_users_role (role),
+        KEY idx_users_status (status),
+        KEY idx_users_verified (is_verified)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_settings (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        setting_key VARCHAR(100) NOT NULL,
+        setting_value TEXT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_kk_user_key (user_id, setting_key),
+        KEY idx_kk_settings_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_cards (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        name VARCHAR(255) NOT NULL,
+        bank VARCHAR(150) NOT NULL DEFAULT '',
+        last4 VARCHAR(16) NOT NULL DEFAULT '',
+        card_type VARCHAR(100) NOT NULL DEFAULT 'Credit Card',
+        credit_limit DOUBLE NOT NULL DEFAULT 0,
+        billing_day INT NOT NULL DEFAULT 15,
+        due_day INT NOT NULL DEFAULT 5,
+        color VARCHAR(32) NOT NULL DEFAULT '#f97316',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_cards_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_emis (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        card_id VARCHAR(64) NULL,
+        category VARCHAR(100) NOT NULL DEFAULT 'Electronics',
+        total_principal DOUBLE NOT NULL DEFAULT 0,
+        monthly_emi DOUBLE NOT NULL DEFAULT 0,
+        interest_rate DOUBLE NOT NULL DEFAULT 0,
+        processing_fee DOUBLE NOT NULL DEFAULT 0,
+        total_months INT NOT NULL DEFAULT 6,
+        start_month VARCHAR(16) NOT NULL,
+        due_day INT NOT NULL DEFAULT 5,
+        status ENUM('active', 'completed', 'foreclosed') NOT NULL DEFAULT 'active',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_emis_user (user_id),
+        KEY idx_kk_emis_card (card_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_fixed_expenses (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        category VARCHAR(100) NOT NULL DEFAULT 'Rent & Housing',
+        amount DOUBLE NOT NULL DEFAULT 0,
+        frequency VARCHAR(50) NOT NULL DEFAULT 'monthly',
+        start_month VARCHAR(16) NOT NULL DEFAULT '2026-01',
+        due_day INT NOT NULL DEFAULT 5,
+        payment_method VARCHAR(100) NOT NULL DEFAULT 'UPI / Bank Transfer',
+        card_id VARCHAR(64) NULL,
+        investment_id VARCHAR(64) NULL,
+        auto_pay TINYINT(1) NOT NULL DEFAULT 0,
+        active TINYINT(1) NOT NULL DEFAULT 1,
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_fixed_user (user_id),
+        KEY idx_kk_fixed_card (card_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_card_spends (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        card_id VARCHAR(64) NULL,
+        payment_method VARCHAR(100) NOT NULL DEFAULT 'UPI / Cash / Bank',
+        title VARCHAR(255) NOT NULL,
+        category VARCHAR(100) NOT NULL DEFAULT 'Shopping',
+        amount DOUBLE NOT NULL DEFAULT 0,
+        month VARCHAR(16) NOT NULL,
+        spend_date VARCHAR(32) NOT NULL DEFAULT '',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_spends_user_month (user_id, month),
+        KEY idx_kk_spends_card (card_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_incomes (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        category VARCHAR(100) NOT NULL DEFAULT 'Salary / Business',
+        amount DOUBLE NOT NULL DEFAULT 0,
+        month VARCHAR(16) NOT NULL,
+        income_date VARCHAR(32) NOT NULL DEFAULT '',
+        payment_mode VARCHAR(100) NOT NULL DEFAULT 'Bank / UPI',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_incomes_user_month (user_id, month)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_investments (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        asset_type VARCHAR(100) NOT NULL DEFAULT 'Mutual Fund / SIP',
+        investment_mode VARCHAR(100) NOT NULL DEFAULT 'SIP (Monthly)',
+        monthly_sip_amount DOUBLE NOT NULL DEFAULT 0,
+        total_invested DOUBLE NOT NULL DEFAULT 0,
+        current_value DOUBLE NOT NULL DEFAULT 0,
+        expected_return_rate DOUBLE NOT NULL DEFAULT 12,
+        platform VARCHAR(150) NOT NULL DEFAULT '',
+        sip_day INT NOT NULL DEFAULT 5,
+        start_date VARCHAR(32) NOT NULL DEFAULT '',
+        status ENUM('active', 'paused', 'redeemed') NOT NULL DEFAULT 'active',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_kk_investments_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS khatakit_monthly_payments (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(191) NOT NULL,
+        month VARCHAR(16) NOT NULL,
+        item_type ENUM('emi', 'fixed', 'card_bill') NOT NULL,
+        item_id VARCHAR(64) NOT NULL,
+        paid_amount DOUBLE NOT NULL DEFAULT 0,
+        is_paid TINYINT(1) NOT NULL DEFAULT 0,
+        paid_date VARCHAR(32) NOT NULL DEFAULT '',
+        notes TEXT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_kk_payment (user_id, month, item_type, item_id),
+        KEY idx_kk_payments_user_month (user_id, month)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+];
+
+export const initMySQL = async () => {
+    if (mysqlReady && pool) return true;
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+        if (!isMySQLConfigured()) {
+            lastMysqlError = 'MYSQL_DATABASE, MYSQL_USER, or MYSQL_PASSWORD not configured';
+            console.warn('⚠️ Hostinger MySQL not configured — Users & KhataKit will fall back to MongoDB until MYSQL_* env vars are set.');
+            return false;
+        }
+
+        const host = process.env.MYSQL_HOST || '127.0.0.1';
+        const port = Number(process.env.MYSQL_PORT || 3306);
+        const user = process.env.MYSQL_USER;
+        const password = process.env.MYSQL_PASSWORD;
+        const database = process.env.MYSQL_DATABASE;
+
+        try {
+            pool = mysql.createPool({
+                host,
+                port,
+                user,
+                password,
+                database,
+                waitForConnections: true,
+                connectionLimit: 10,
+                queueLimit: 0,
+                decimalNumbers: true,
+                charset: 'utf8mb4',
+                connectTimeout: 10000
+            });
+
+            const conn = await pool.getConnection();
+            try {
+                await conn.ping();
+                for (const ddl of SCHEMA_STATEMENTS) {
+                    await conn.query(ddl);
+                }
+            } finally {
+                conn.release();
+            }
+
+            mysqlReady = true;
+            lastMysqlError = null;
+            console.log(`✅ Connected to Hostinger MySQL (${host}:${port}/${database}) & verified 10 tables.`);
+            return true;
+        } catch (err) {
+            lastMysqlError = err.message;
+            mysqlReady = false;
+            if (pool) {
+                try { await pool.end(); } catch {}
+                pool = null;
+            }
+            console.error('❌ Hostinger MySQL connection failed:', err.message);
+            return false;
+        } finally {
+            initPromise = null;
+        }
+    })();
+
+    return initPromise;
+};
