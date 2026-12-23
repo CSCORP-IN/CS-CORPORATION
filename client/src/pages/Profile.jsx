@@ -4,7 +4,7 @@ import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
 import { getAuthHeaders } from '../utils/authToken';
 import { 
-    User, Mail, Phone, Lock, FileText, ShoppingBag, 
+    User, Mail, Phone, Lock, FileText, ShoppingBag, Eye,
     ShieldCheck, CheckCircle2, Clock, AlertCircle, Save, 
     ExternalLink, Plus, BookOpen, Layers, Sparkles, KeyRound,
     Globe, Linkedin, Github, Twitter, ArrowRight, Check, Shield, Sliders, Wallet, FolderLock, GraduationCap
@@ -476,7 +476,7 @@ const Profile = () => {
                             </button>
                         </div>
 
-                        <div className="wsp-modules-grid glass-card" style={{ padding: '20px' }}>
+                        <div className="profile-workspace-grid glass-card">
                             {AVAILABLE_MODULES.map(mod => {
                                 const Icon = mod.icon;
                                 const isChecked = prefModules.length === 0 || prefModules.includes(mod.id);
