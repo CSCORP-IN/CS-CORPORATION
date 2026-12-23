@@ -8,6 +8,7 @@ import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import CSLockerDocument from '../models/CSLockerDocument.js';
 import CSLockerCategory, { DEFAULT_CSLOCKER_CATEGORIES } from '../models/CSLockerCategory.js';
+import { requireAuth, requireAuthWithQueryFallback } from '../middleware/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,7 +66,7 @@ const EXTENSION_MIME_MAP = {
 
 const PREVIEWABLE_EXTENSIONS = new Set([
     'pdf',
-    'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp',
+    'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp',
     'txt', 'csv', 'md', 'json', 'xml'
 ]);
 
@@ -156,17 +157,15 @@ const upload = multer({
     }
 });
 
-// Authentication middleware: Extract user_id from header, query, or body
+// Authentication middleware: Require verified JWT (prevents X-User-Id spoofing / IDOR)
+// Query-param ?token= is allowed ONLY on file streaming endpoints (/preview & /download) for <img/iframe/download>
 router.use((req, res, next) => {
-    const rawUserId = req.headers['x-user-id'] || req.query.user_id || req.body?.user_id;
-    if (!rawUserId || String(rawUserId).trim() === '') {
-        return res.status(401).json({
-            success: false,
-            error: 'Authentication required. Please log in to access CS Locker.'
-        });
-    }
-    req.lockerUserId = String(rawUserId).toLowerCase().trim();
-    next();
+    const isFileStreamRoute = req.method === 'GET' && /\/(preview|download)(\/|$)/.test(req.path);
+    const guard = isFileStreamRoute ? requireAuthWithQueryFallback : requireAuth;
+    return guard(req, res, () => {
+        req.lockerUserId = req.authUser.email;
+        return next();
+    });
 });
 
 // Enrich document record with preview/download URLs and capability flags
@@ -672,12 +671,19 @@ async function streamDocumentFile(req, res, dispositionMode = 'inline') {
             res.setHeader('Content-Length', String(docRecord.file_size));
         }
         res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
         res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Type');
+
+        // Force attachment for active/scriptable formats like SVG/HTML to prevent Stored XSS
+        const docExt = String(docRecord.file_extension || '').toLowerCase();
+        const effectiveDisposition = ['svg', 'html', 'htm', 'xml'].includes(docExt)
+            ? 'attachment'
+            : dispositionMode;
 
         const cleanAsciiFilename = safeDownloadName.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
         res.setHeader(
             'Content-Disposition',
-            `${dispositionMode}; filename="${cleanAsciiFilename}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName)}`
+            `${effectiveDisposition}; filename="${cleanAsciiFilename}"; filename*=UTF-8''${encodeURIComponent(safeDownloadName)}`
         );
 
         if (docRecord.storage_backend === 'gridfs' && docRecord.gridfs_file_id && isMongoConnected()) {

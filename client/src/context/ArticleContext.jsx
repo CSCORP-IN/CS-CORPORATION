@@ -1,5 +1,6 @@
 import API_BASE_URL from '../config';
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { getAuthHeaders } from '../utils/authToken';
 
 const ArticleContext = createContext();
 const API_URL = `${API_BASE_URL}/api/articles`;
@@ -43,7 +44,7 @@ export const ArticleProvider = ({ children }) => {
         try {
             const response = await fetch(API_URL, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify(newArticle)
             });
             if (response.ok) fetchArticles();
@@ -56,7 +57,7 @@ export const ArticleProvider = ({ children }) => {
         try {
             const response = await fetch(`${API_URL}/${id}/approve`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' }
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' })
             });
             if (response.ok) {
                 await fetchArticles();
@@ -72,7 +73,7 @@ export const ArticleProvider = ({ children }) => {
         try {
             const response = await fetch(`${API_URL}/${id}/status`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({ status: 'rejected' })
             });
             if (response.ok) {
@@ -89,7 +90,7 @@ export const ArticleProvider = ({ children }) => {
         try {
             const response = await fetch(`${API_URL}/${id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify(updatedData)
             });
             if (response.ok) fetchArticles();
@@ -101,7 +102,8 @@ export const ArticleProvider = ({ children }) => {
     const deleteArticle = async (id) => {
         try {
             const response = await fetch(`${API_URL}/${id}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: getAuthHeaders()
             });
             if (response.ok) fetchArticles();
         } catch (error) {

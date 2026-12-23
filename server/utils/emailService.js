@@ -6,6 +6,13 @@
 
 const HOSTINGER_MAIL_API_BASE = 'https://api.mail.hostinger.com';
 
+const escapeHtml = (value) => String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 // Cache resolved mailboxResourceId per token + senderEmail so /api/v1/me is called once per process
 let cachedMailboxLookup = {
     cacheKey: null,
@@ -228,6 +235,8 @@ export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
         return true;
     }
 
+    const safeName = escapeHtml(recipientName);
+    const safeOtp = escapeHtml(otp);
     const subject = "Your 6-Digit Verification Code | Chaudhary & Sons";
     const text = `Hello ${recipientName},\n\nYour 6-digit verification OTP for Chaudhary & Sons Knowledge Hub is: ${otp}\n\nThis code is valid for 10 minutes. Do not share this OTP with anyone.`;
     const html = `
@@ -240,13 +249,13 @@ export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
                 <div style="padding: 32px 28px;">
                     <h2 style="color: #09090b; font-size: 20px; font-weight: 700; margin: 0 0 12px 0;">Verify Your Email Address</h2>
                     <p style="color: #52525b; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
-                        Hello <strong>${recipientName}</strong>,<br/>
+                        Hello <strong>${safeName}</strong>,<br/>
                         Thank you for registering on the <strong>Chaudhary &amp; Sons Knowledge Hub</strong>. Please use the following 6-digit One-Time Password (OTP) to activate your account.
                     </p>
 
                     <div style="background: #f4f4f5; border: 1.5px dashed #ea580c; border-radius: 12px; padding: 18px; text-align: center; margin: 0 0 24px 0;">
                         <span style="display: block; font-size: 11px; font-weight: 700; color: #71717a; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px;">One-Time Password</span>
-                        <span style="font-family: monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #ea580c;">${otp}</span>
+                        <span style="font-family: monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #ea580c;">${safeOtp}</span>
                     </div>
 
                     <p style="color: #71717a; font-size: 12px; line-height: 1.5; margin: 0 0 12px 0;">
@@ -298,6 +307,9 @@ export const sendPasswordResetOTPEmail = async (email, otp, recipientName = 'Use
         return true;
     }
 
+    const safeName = escapeHtml(recipientName);
+    const safeEmail = escapeHtml(email);
+    const safeOtp = escapeHtml(otp);
     const subject = "Password Reset OTP Code | Chaudhary & Sons";
     const text = `Hello ${recipientName},\n\nWe received a request to reset the password for your Chaudhary & Sons account (${email}).\nYour 6-digit password reset OTP is: ${otp}\n\nThis code is valid for 10 minutes. If you did not request a password reset, please ignore this email.`;
     const html = `
@@ -310,13 +322,13 @@ export const sendPasswordResetOTPEmail = async (email, otp, recipientName = 'Use
                 <div style="padding: 32px 28px;">
                     <h2 style="color: #09090b; font-size: 20px; font-weight: 700; margin: 0 0 12px 0;">Reset Your Account Password</h2>
                     <p style="color: #52525b; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
-                        Hello <strong>${recipientName}</strong>,<br/>
-                        We received a request to reset the password for your <strong>Chaudhary &amp; Sons</strong> account (<strong>${email}</strong>). Enter the following 6-digit OTP code to verify your email and set a new password:
+                        Hello <strong>${safeName}</strong>,<br/>
+                        We received a request to reset the password for your <strong>Chaudhary &amp; Sons</strong> account (<strong>${safeEmail}</strong>). Enter the following 6-digit OTP code to verify your email and set a new password:
                     </p>
 
                     <div style="background: #f4f4f5; border: 1.5px dashed #ea580c; border-radius: 12px; padding: 18px; text-align: center; margin: 0 0 24px 0;">
                         <span style="display: block; font-size: 11px; font-weight: 700; color: #71717a; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px;">Password Reset OTP</span>
-                        <span style="font-family: monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #ea580c;">${otp}</span>
+                        <span style="font-family: monospace; font-size: 32px; font-weight: 900; letter-spacing: 8px; color: #ea580c;">${safeOtp}</span>
                     </div>
 
                     <p style="color: #71717a; font-size: 12px; line-height: 1.5; margin: 0 0 12px 0;">
@@ -375,6 +387,14 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
         return true;
     }
 
+    const safeName = escapeHtml(name);
+    const safeEmail = escapeHtml(email);
+    const safePhone = escapeHtml(phone || '');
+    const safeSubject = escapeHtml(formattedSubject);
+    const safeMessage = escapeHtml(message);
+    const safeAdminEmail = escapeHtml(adminEmail);
+    const safeSummary = escapeHtml(message.length > 200 ? message.slice(0, 200) + '...' : message);
+
     const adminSubject = `📬 [New Inquiry] ${formattedSubject} - ${name}`;
     const adminText = `New Contact Inquiry (${timestamp} IST)\n\nName: ${name}\nEmail: ${email}\n${phone ? `Phone: ${phone}\n` : ''}Subject: ${formattedSubject}\n\nMessage:\n${message}`;
     const adminHtml = `
@@ -395,39 +415,39 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
                         <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; width: 110px; font-weight: 600;">Full Name:</td>
-                                <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${name}</td>
+                                <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${safeName}</td>
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Email:</td>
-                                <td style="padding: 6px 0;"><a href="mailto:${email}" style="color: #ea580c; text-decoration: none; font-weight: 600;">${email}</a></td>
+                                <td style="padding: 6px 0;"><a href="mailto:${safeEmail}" style="color: #ea580c; text-decoration: none; font-weight: 600;">${safeEmail}</a></td>
                             </tr>
                             ${phone ? `
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Phone / WA:</td>
-                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${phone}</td>
+                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${safePhone}</td>
                             </tr>` : ''}
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Subject:</td>
-                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${formattedSubject}</td>
+                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${safeSubject}</td>
                             </tr>
                         </table>
                     </div>
 
                     <div style="margin-bottom: 26px;">
                         <h3 style="margin: 0 0 10px 0; font-size: 13px; color: #475569; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700;">Message Content</h3>
-                        <div style="background: #ffffff; border: 1px solid #cbd5e1; border-left: 4px solid #ea580c; border-radius: 8px; padding: 18px 20px; font-size: 14px; line-height: 1.7; color: #1e293b; white-space: pre-wrap;">${message}</div>
+                        <div style="background: #ffffff; border: 1px solid #cbd5e1; border-left: 4px solid #ea580c; border-radius: 8px; padding: 18px 20px; font-size: 14px; line-height: 1.7; color: #1e293b; white-space: pre-wrap;">${safeMessage}</div>
                     </div>
 
                     <div style="text-align: center; padding-top: 8px;">
-                        <a href="mailto:${email}?subject=Re: ${encodeURIComponent(formattedSubject)}" style="display: inline-block; background: #ea580c; color: #ffffff; font-weight: 700; font-size: 14px; padding: 12px 28px; border-radius: 8px; text-decoration: none; box-shadow: 0 4px 12px rgba(234,88,12,0.3);">
-                            ✉️ Direct Reply to ${name}
+                        <a href="mailto:${safeEmail}?subject=Re: ${encodeURIComponent(formattedSubject)}" style="display: inline-block; background: #ea580c; color: #ffffff; font-weight: 700; font-size: 14px; padding: 12px 28px; border-radius: 8px; text-decoration: none; box-shadow: 0 4px 12px rgba(234,88,12,0.3);">
+                            ✉️ Direct Reply to ${safeName}
                         </a>
                     </div>
                 </div>
 
                 <div style="background: #f1f5f9; border-top: 1px solid #e2e8f0; padding: 16px 26px; text-align: center;">
                     <p style="color: #64748b; font-size: 11px; margin: 0;">
-                        Chaudhary &amp; Sons Automated Inbound Dispatch • Delivered to <strong>${adminEmail}</strong>
+                        Chaudhary &amp; Sons Automated Inbound Dispatch • Delivered to <strong>${safeAdminEmail}</strong>
                     </p>
                 </div>
             </div>
@@ -445,20 +465,20 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
                 <div style="padding: 30px 26px;">
                     <h2 style="color: #09090b; font-size: 18px; font-weight: 700; margin: 0 0 12px 0;">We have received your message!</h2>
                     <p style="color: #52525b; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
-                        Dear <strong>${name}</strong>,<br/><br/>
-                        Thank you for reaching out to us. We have successfully received your inquiry regarding <em>"${formattedSubject}"</em>.
+                        Dear <strong>${safeName}</strong>,<br/><br/>
+                        Thank you for reaching out to us. We have successfully received your inquiry regarding <em>"${safeSubject}"</em>.
                     </p>
 
                     <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin: 0 0 20px 0;">
                         <span style="display: block; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px;">Your Message Summary</span>
-                        <p style="color: #334155; font-size: 13px; line-height: 1.5; margin: 0; font-style: italic;">"${message.length > 200 ? message.slice(0, 200) + '...' : message}"</p>
+                        <p style="color: #334155; font-size: 13px; line-height: 1.5; margin: 0; font-style: italic;">"${safeSummary}"</p>
                     </div>
 
                     <p style="color: #52525b; font-size: 13px; line-height: 1.5; margin: 0 0 8px 0;">
                         A member of our team will review your message and get in touch with you shortly.
                     </p>
                     <p style="color: #71717a; font-size: 12px; margin: 0;">
-                        For urgent inquiries, feel free to reply directly to this email or contact us at <a href="mailto:${adminEmail}" style="color: #ea580c;">${adminEmail}</a>.
+                        For urgent inquiries, feel free to reply directly to this email or contact us at <a href="mailto:${safeAdminEmail}" style="color: #ea580c;">${safeAdminEmail}</a>.
                     </p>
                 </div>
 
@@ -511,6 +531,14 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
         return true;
     }
 
+    const safeName = escapeHtml(name);
+    const safeEmail = escapeHtml(email);
+    const safePhone = escapeHtml(phone || 'Not provided');
+    const safeItem = escapeHtml(selectedItem);
+    const safeItemType = escapeHtml(itemType || 'module');
+    const safeMessage = escapeHtml(message || '');
+    const safeAdminEmail = escapeHtml(adminEmail);
+
     const subject = `🎓 [New Course Lead] ${selectedItem} - ${name}`;
     const text = `New Course Enquiry (${timestamp} IST)\n\nStudent: ${name}\nEmail: ${email}\nPhone: ${phone || 'Not provided'}\nCourse: ${selectedItem} (${itemType || 'module'})\n${message ? `\nMessage:\n${message}` : ''}`;
     const html = `
@@ -530,19 +558,19 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
                         <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; width: 120px; font-weight: 600;">Student Name:</td>
-                                <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${name}</td>
+                                <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${safeName}</td>
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Email:</td>
-                                <td style="padding: 6px 0;"><a href="mailto:${email}" style="color: #0284c7; text-decoration: none; font-weight: 600;">${email}</a></td>
+                                <td style="padding: 6px 0;"><a href="mailto:${safeEmail}" style="color: #0284c7; text-decoration: none; font-weight: 600;">${safeEmail}</a></td>
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Phone / WA:</td>
-                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${phone || 'Not provided'}</td>
+                                <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${safePhone}</td>
                             </tr>
                             <tr>
                                 <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Course / Bundle:</td>
-                                <td style="padding: 6px 0; color: #0284c7; font-weight: 700;">${selectedItem} (${itemType || 'module'})</td>
+                                <td style="padding: 6px 0; color: #0284c7; font-weight: 700;">${safeItem} (${safeItemType})</td>
                             </tr>
                         </table>
                     </div>
@@ -550,11 +578,11 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
                     ${message ? `
                     <div style="margin-bottom: 20px;">
                         <h4 style="margin: 0 0 8px 0; font-size: 12px; color: #64748b; text-transform: uppercase;">Message / Note:</h4>
-                        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; font-size: 13px; color: #334155; white-space: pre-wrap;">${message}</div>
+                        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; font-size: 13px; color: #334155; white-space: pre-wrap;">${safeMessage}</div>
                     </div>` : ''}
 
                     <div style="text-align: center;">
-                        <a href="mailto:${email}?subject=ChaudharyConnect%20Course%20Details%20-%20${encodeURIComponent(selectedItem)}" style="display: inline-block; background: #0284c7; color: #ffffff; font-weight: 700; font-size: 13px; padding: 11px 24px; border-radius: 8px; text-decoration: none;">
+                        <a href="mailto:${safeEmail}?subject=ChaudharyConnect%20Course%20Details%20-%20${encodeURIComponent(selectedItem)}" style="display: inline-block; background: #0284c7; color: #ffffff; font-weight: 700; font-size: 13px; padding: 11px 24px; border-radius: 8px; text-decoration: none;">
                             ✉️ Reply to Student
                         </a>
                     </div>
@@ -562,7 +590,7 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
 
                 <div style="background: #f1f5f9; border-top: 1px solid #e2e8f0; padding: 14px 24px; text-align: center;">
                     <p style="color: #64748b; font-size: 11px; margin: 0;">
-                        Chaudhary &amp; Sons Course Engine • Lead forwarded to <strong>${adminEmail}</strong>
+                        Chaudhary &amp; Sons Course Engine • Lead forwarded to <strong>${safeAdminEmail}</strong>
                     </p>
                 </div>
             </div>

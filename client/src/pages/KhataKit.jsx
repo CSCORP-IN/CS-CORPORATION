@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import './KhataKit.css';
 
 const MONTH_NAMES = [
@@ -67,12 +68,12 @@ async function khataFetchWithUser(userKey, subpath = '', options = {}) {
         try {
             const res = await fetch(url, {
                 ...options,
-                headers: {
+                headers: getAuthHeaders({
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
                     'X-User-Id': userKey,
                     ...(options.headers || {})
-                }
+                })
             });
             if (res.ok) {
                 return await res.json();

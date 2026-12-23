@@ -241,9 +241,13 @@ export const createUser = async (data) => {
         ? String(data.username).trim().toLowerCase()
         : null;
 
+    if (!data.password || !String(data.password).trim()) {
+        throw new Error('Password is required to create a user account.');
+    }
+
     if (isMySQLConnected()) {
         const id = data.id ? String(data.id) : generateId();
-        const hashedPassword = await hashPasswordIfNeeded(data.password || '123456');
+        const hashedPassword = await hashPasswordIfNeeded(data.password);
         const enabledModules = Array.isArray(data.enabledModules) ? data.enabledModules : [];
         const socialLinks = { ...DEFAULT_SOCIAL_LINKS, ...(data.socialLinks || {}) };
         const now = toMysqlDateTime(new Date());
@@ -455,7 +459,6 @@ export const ensureDefaultAdminAccount = async () => {
         let targetUser = await findUserByLoginIdentifier('bkankit32');
         if (targetUser) {
             const updates = {};
-            if (!targetUser.password) updates.password = '123456';
             if (!targetUser.isVerified) updates.isVerified = true;
             if (targetUser.status !== 'active') updates.status = 'active';
             if (!targetUser.username) updates.username = 'bkankit32';
@@ -464,18 +467,20 @@ export const ensureDefaultAdminAccount = async () => {
                 targetUser = await updateUserById(targetUser.id, updates);
             }
             console.log(`✅ Admin account verified (${isMySQLConnected() ? 'MySQL' : 'MongoDB'}): ${targetUser.email} (username: ${targetUser.username})`);
-        } else {
+        } else if (process.env.ADMIN_DEFAULT_PASSWORD && process.env.ADMIN_DEFAULT_PASSWORD.trim().length >= 8) {
             targetUser = await createUser({
                 firstName: 'Ankit',
                 lastName: 'Chaudhary',
                 email: 'bkankit32@gmail.com',
                 username: 'bkankit32',
-                password: '123456',
+                password: process.env.ADMIN_DEFAULT_PASSWORD.trim(),
                 role: 'admin',
                 status: 'active',
                 isVerified: true
             });
-            console.log(`✅ Admin account created (${isMySQLConnected() ? 'MySQL' : 'MongoDB'}): ${targetUser.email}`);
+            console.log(`✅ Admin account seeded from ADMIN_DEFAULT_PASSWORD (${isMySQLConnected() ? 'MySQL' : 'MongoDB'}): ${targetUser.email}`);
+        } else {
+            console.log('ℹ️ Default admin account does not exist yet (set ADMIN_DEFAULT_PASSWORD env var to bootstrap one).');
         }
     } catch (err) {
         console.error('Admin account ensure error:', err.message);

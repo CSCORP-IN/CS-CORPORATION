@@ -4,6 +4,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { useArticles } from '../context/ArticleContext';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import {
     Send, Image as ImageIcon, Link as LinkIcon, Type, CheckCircle,
     Bold, Italic, Heading1, Heading2, Heading3, Loader2, Copy, Check,
@@ -87,6 +88,7 @@ const Post = () => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/upload`, {
                 method: 'POST',
+                headers: getAuthHeaders(),
                 body: formDataUpload,
             });
             const data = await response.json();

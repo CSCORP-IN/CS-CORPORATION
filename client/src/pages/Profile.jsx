@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import { 
     User, Mail, Phone, Lock, FileText, ShoppingBag, 
     ShieldCheck, CheckCircle2, Clock, AlertCircle, Save, 
@@ -70,7 +71,9 @@ const Profile = () => {
         if (!user?.email) return;
         setLoading(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`);
+            const response = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`, {
+                headers: getAuthHeaders()
+            });
             const data = await response.json();
             if (data.success) {
                 setProfileData(data.user);
@@ -106,7 +109,7 @@ const Profile = () => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/user/profile`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     email: user.email,
                     firstName: formData.firstName,
@@ -152,7 +155,7 @@ const Profile = () => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/user/change-password`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({
                     email: user.email,
                     currentPassword: passwordData.currentPassword,

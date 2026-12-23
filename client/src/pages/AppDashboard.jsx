@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import {
     Wallet, FolderLock, FileText, BookOpen, GraduationCap,
     Layers, Plus, ArrowRight, ShieldCheck, TrendingUp, Sparkles,
@@ -52,7 +53,7 @@ const AppDashboard = () => {
             // 1. Fetch KhataKit summary if module active
             if (isModuleActive('khatakit')) {
                 const khataRes = await fetch(`${API_BASE_URL}/khatakit?month=${currentMonth}`, {
-                    headers: { 'X-User-Id': userKey }
+                    headers: getAuthHeaders({ 'X-User-Id': userKey })
                 });
                 if (khataRes.ok) {
                     const kData = await khataRes.json();
@@ -67,7 +68,7 @@ const AppDashboard = () => {
             // 2. Fetch CS Locker summary if module active
             if (isModuleActive('cslocker')) {
                 const lockRes = await fetch(`${API_BASE_URL}/cslocker/stats`, {
-                    headers: { 'X-User-Id': userKey }
+                    headers: getAuthHeaders({ 'X-User-Id': userKey })
                 });
                 if (lockRes.ok) {
                     const lData = await lockRes.json();
@@ -81,7 +82,9 @@ const AppDashboard = () => {
 
             // 3. Fetch User Profile Stats
             if (user?.email) {
-                const profRes = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`);
+                const profRes = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`, {
+                    headers: getAuthHeaders()
+                });
                 if (profRes.ok) {
                     const pData = await profRes.json();
                     const pStats = pData.stats || null;

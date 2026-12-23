@@ -1,5 +1,8 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import crypto from 'crypto';
 import { existsSync, mkdirSync } from 'fs';
 import path from 'path';
 import multer from 'multer';
@@ -7,16 +10,13 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import dns from 'dns';
-import bcrypt from 'bcryptjs';
-import Article from './models/Article.js';
 import User from './models/User.js';
-import Enquiry from './models/Enquiry.js';
-import ThankYouWish from './models/ThankYouWish.js';
 import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
 import { sendOTPEmail, sendPasswordResetOTPEmail, sendContactEmail, sendEnquiryEmail } from './utils/emailService.js';
 import { initMySQL, isMySQLConnected, getMySQLStatus } from './db/mysql.js';
 import { runMongoToMysqlMigrationIfNeeded, getMigrationStatus } from './db/mongoToMysqlMigration.js';
+import { signAuthToken, requireAuth, requireAdmin } from './middleware/auth.js';
 import {
     findUserByEmail,
     findUserById,
@@ -70,43 +70,96 @@ const isBrowserNavigation = (req) =>
 
 const app = express();
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
 
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
-// Dynamic CORS configuration supporting Netlify, custom domains, and local dev
+// Security HTTP headers (CSP disabled here to avoid breaking inline Vite/CDN scripts; CORP cross-origin for uploaded images)
+app.use(helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+
+// Strict CORS configuration allowing cscorp.in, *.cscorp.in, *.netlify.app, FRONTEND_URL, and local dev
 const allowedOrigins = process.env.FRONTEND_URL
     ? process.env.FRONTEND_URL.split(',').map(url => url.trim().replace(/\/$/, ''))
     : [];
 
+const isAllowedOrigin = (origin) => {
+    if (!origin) return true; // Mobile WebView, server-to-server, curl
+    if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) return true;
+    if (allowedOrigins.includes(origin)) return true;
+    try {
+        const { hostname, protocol } = new URL(origin);
+        if (protocol !== 'https:' && protocol !== 'http:') return false;
+        if (hostname === 'cscorp.in' || hostname.endsWith('.cscorp.in')) return true;
+        if (hostname.endsWith('.netlify.app')) return true;
+    } catch {
+        return false;
+    }
+    return false;
+};
+
 const corsOptions = {
     origin: (origin, callback) => {
-        // Allow requests with no origin (like mobile apps, curl, server-to-server)
-        if (!origin) return callback(null, true);
-
-        // Allow localhost development origins
-        if (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:')) {
+        if (isAllowedOrigin(origin)) {
             return callback(null, true);
         }
-
-        // Allow any *.netlify.app origin, explicitly configured FRONTEND_URL, or fallback
-        if (
-            origin.endsWith('.netlify.app') ||
-            allowedOrigins.includes(origin) ||
-            allowedOrigins.includes('*') ||
-            allowedOrigins.length === 0
-        ) {
-            return callback(null, true);
-        }
-
-        return callback(null, true);
+        return callback(new Error('Origin not allowed by CORS policy'));
     },
     credentials: true,
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-User-Id']
 };
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
+
+// Rate Limiters (Brute-Force & Spam Protection)
+const authRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 25,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' }
+});
+
+const otpVerifyRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 12,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many OTP verification attempts. Please wait 15 minutes and request a new OTP.' }
+});
+
+const publicFormRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 15,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many submissions. Please try again after a few minutes.' }
+});
+
+// Cryptographically secure 6-digit OTP generator + brute-force lockout tracker (max 5 failed attempts)
+const generateSecureOtp = () => String(crypto.randomInt(100000, 1000000));
+const otpFailureCounts = new Map();
+const MAX_OTP_ATTEMPTS = 5;
+
+const recordOtpFailure = async (user) => {
+    const key = String(user.email || '').toLowerCase();
+    const attempts = (otpFailureCounts.get(key) || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+        otpFailureCounts.delete(key);
+        await updateUserById(user.id, { otp: null, otpExpiry: null });
+        return true; // Locked & invalidated
+    }
+    otpFailureCounts.set(key, attempts);
+    return false;
+};
+
+const clearOtpFailures = (email) => {
+    otpFailureCounts.delete(String(email || '').toLowerCase());
+};
 
 // Health check and status endpoints for deployment & uptime monitoring
 app.get(['/health', '/api/health'], (req, res) => {
@@ -121,8 +174,7 @@ app.get(['/health', '/api/health'], (req, res) => {
             csLocker: 'MongoDB GridFS',
             mysql: {
                 configured: mysqlStatus.configured,
-                connected: mysqlStatus.connected,
-                error: mysqlStatus.error
+                connected: mysqlStatus.connected
             },
             mongodb: {
                 connected: mongoose.connection.readyState === 1
@@ -162,15 +214,18 @@ app.use((req, res, next) => {
     return next();
 });
 
-// Logging middleware
+// Logging middleware (redacts sensitive credentials & tokens)
 app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
         const duration = Date.now() - start;
-        console.log(`${new Date().toISOString()} - ${req.method} ${req.url} [${res.statusCode}] - ${duration}ms`);
-        if (req.method === 'POST' || req.method === 'PUT') {
+        const safeUrl = req.url.replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]');
+        console.log(`${new Date().toISOString()} - ${req.method} ${safeUrl} [${res.statusCode}] - ${duration}ms`);
+        if ((req.method === 'POST' || req.method === 'PUT') && req.body && typeof req.body === 'object') {
             const safeBody = { ...req.body };
-            if (safeBody.password) safeBody.password = '****';
+            for (const key of ['password', 'newPassword', 'currentPassword', 'otp', 'token']) {
+                if (safeBody[key] !== undefined) safeBody[key] = '****';
+            }
             console.log('Body:', safeBody);
         }
     });
@@ -243,28 +298,49 @@ if (!existsSync(CV_DIR)) {
     mkdirSync(CV_DIR, { recursive: true });
 }
 
-// Serve static files from uploads folder
-app.use('/uploads', express.static(UPLOADS_DIR));
+// Serve ONLY public image & CV subdirectories (never expose internal fallback JSON or private locker folders)
+app.use('/uploads/images', express.static(IMAGES_DIR, { dotfiles: 'ignore' }));
+app.use('/uploads/CV', express.static(CV_DIR, { dotfiles: 'ignore' }));
 
-// Configure Multer Storage
+// Configure Multer Storage with strict image-only validation & 5 MB size limit
+const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, IMAGES_DIR);
     },
     filename: (req, file, cb) => {
-        const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        cb(null, uniqueSuffix + path.extname(file.originalname));
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const safeExt = ALLOWED_IMAGE_EXTS.has(ext) ? ext : '.png';
+        const uniqueSuffix = Date.now() + '-' + crypto.randomBytes(6).toString('hex');
+        cb(null, uniqueSuffix + safeExt);
     }
 });
 
-const upload = multer({ storage: storage });
+const upload = multer({
+    storage,
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB max
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const mime = String(file.mimetype || '').toLowerCase();
+        if (!ALLOWED_IMAGE_EXTS.has(ext) || !ALLOWED_IMAGE_MIMES.has(mime)) {
+            return cb(new Error('Only JPG, PNG, WEBP, and GIF images are allowed.'));
+        }
+        return cb(null, true);
+    }
+});
 
 // Routes
 
 // Signup (Initiates OTP Verification)
-app.post('/api/signup', async (req, res) => {
+app.post('/api/signup', authRateLimiter, async (req, res) => {
     const { firstName, lastName, email, password, phone } = req.body;
     const cleanEmail = (email || '').trim().toLowerCase();
+
+    if (!cleanEmail || !password || String(password).length < 6) {
+        return res.status(400).json({ success: false, message: 'Valid email and password (minimum 6 characters) are required.' });
+    }
 
     try {
         const existingUser = await findUserByEmail(cleanEmail);
@@ -272,8 +348,8 @@ app.post('/api/signup', async (req, res) => {
             if (existingUser.isVerified) {
                 return res.status(400).json({ success: false, message: 'An account with this email already exists. Please sign in.' });
             } else {
-                // If user registered earlier but never verified OTP, generate a fresh OTP and resend
-                const otp = Math.floor(100000 + Math.random() * 900000).toString();
+                const otp = generateSecureOtp();
+                clearOtpFailures(cleanEmail);
                 const updates = {
                     otp,
                     otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
@@ -295,9 +371,9 @@ app.post('/api/signup', async (req, res) => {
             }
         }
 
-        // Generate 6-digit OTP
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateSecureOtp();
         const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+        clearOtpFailures(cleanEmail);
 
         const newUser = await createUser({
             firstName,
@@ -321,12 +397,12 @@ app.post('/api/signup', async (req, res) => {
         });
     } catch (error) {
         console.error('Signup error:', error);
-        res.status(500).json({ success: false, message: 'Server error during signup', error: error.message });
+        res.status(500).json({ success: false, message: 'Server error during signup' });
     }
 });
 
 // Verify OTP
-app.post('/api/verify-otp', async (req, res) => {
+app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
     const { email, otp } = req.body;
 
     try {
@@ -339,9 +415,17 @@ app.post('/api/verify-otp', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Account is already verified. Please sign in.' });
         }
 
-        if (user.otp !== otp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
-            return res.status(400).json({ success: false, message: 'Invalid or expired OTP code. Please try again or resend OTP.' });
+        if (!user.otp || user.otp !== String(otp || '').trim() || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+            const locked = await recordOtpFailure(user);
+            return res.status(400).json({
+                success: false,
+                message: locked
+                    ? 'Too many incorrect OTP attempts. This code has been invalidated — please request a new OTP.'
+                    : 'Invalid or expired OTP code. Please try again or resend OTP.'
+            });
         }
+
+        clearOtpFailures(user.email);
 
         // Mark user as verified
         await updateUserById(user.id, {
@@ -350,10 +434,14 @@ app.post('/api/verify-otp', async (req, res) => {
             otpExpiry: null
         });
 
+        const token = signAuthToken(user);
+
         res.json({
             success: true,
+            token,
             message: 'Email successfully verified! Welcome aboard.',
             user: {
+                id: user.id,
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
@@ -364,12 +452,12 @@ app.post('/api/verify-otp', async (req, res) => {
         });
     } catch (error) {
         console.error('Verify OTP error:', error);
-        res.status(500).json({ success: false, message: 'Server error during OTP verification', error: error.message });
+        res.status(500).json({ success: false, message: 'Server error during OTP verification' });
     }
 });
 
 // Resend OTP
-app.post('/api/resend-otp', async (req, res) => {
+app.post('/api/resend-otp', authRateLimiter, async (req, res) => {
     const { email } = req.body;
 
     try {
@@ -382,8 +470,8 @@ app.post('/api/resend-otp', async (req, res) => {
             return res.status(400).json({ success: false, message: 'Account is already verified.' });
         }
 
-        // Generate a new 6-digit OTP
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateSecureOtp();
+        clearOtpFailures(user.email);
         await updateUserById(user.id, {
             otp,
             otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
@@ -394,7 +482,7 @@ app.post('/api/resend-otp', async (req, res) => {
         res.json({ success: true, message: 'A fresh 6-digit OTP has been sent to your email.' });
     } catch (error) {
         console.error('Resend OTP error:', error);
-        res.status(500).json({ success: false, message: 'Server error during OTP resend', error: error.message });
+        res.status(500).json({ success: false, message: 'Server error during OTP resend' });
     }
 });
 
@@ -403,7 +491,7 @@ app.post('/api/resend-otp', async (req, res) => {
 // ==========================================
 
 // Step 1: Request Password Reset OTP
-app.post('/api/forgot-password', async (req, res) => {
+app.post('/api/forgot-password', authRateLimiter, async (req, res) => {
     const { email } = req.body;
     const cleanInput = (email || '').trim().toLowerCase();
 
@@ -421,8 +509,8 @@ app.post('/api/forgot-password', async (req, res) => {
             });
         }
 
-        // Generate 6-digit Password Reset OTP valid for 10 minutes
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        const otp = generateSecureOtp();
+        clearOtpFailures(user.email);
         await updateUserById(user.id, {
             otp,
             otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
@@ -439,14 +527,13 @@ app.post('/api/forgot-password', async (req, res) => {
         console.error('Forgot password OTP error:', error);
         return res.status(500).json({
             success: false,
-            message: 'Server error while sending password reset OTP.',
-            error: error.message
+            message: 'Server error while sending password reset OTP.'
         });
     }
 });
 
 // Step 2: Verify Password Reset OTP before allowing new password entry
-app.post('/api/verify-reset-otp', async (req, res) => {
+app.post('/api/verify-reset-otp', otpVerifyRateLimiter, async (req, res) => {
     const { email, otp } = req.body;
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanOtp = (otp || '').trim();
@@ -462,9 +549,12 @@ app.post('/api/verify-reset-otp', async (req, res) => {
         }
 
         if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+            const locked = await recordOtpFailure(user);
             return res.status(400).json({
                 success: false,
-                message: 'Invalid or expired OTP code. Please check your email or request a new OTP.'
+                message: locked
+                    ? 'Too many incorrect OTP attempts. This code has been invalidated — please request a new OTP.'
+                    : 'Invalid or expired OTP code. Please check your email or request a new OTP.'
             });
         }
 
@@ -477,14 +567,13 @@ app.post('/api/verify-reset-otp', async (req, res) => {
         console.error('Verify reset OTP error:', error);
         return res.status(500).json({
             success: false,
-            message: 'Server error while verifying OTP.',
-            error: error.message
+            message: 'Server error while verifying OTP.'
         });
     }
 });
 
 // Step 3: Set New Password after OTP Verification
-app.post('/api/reset-password', async (req, res) => {
+app.post('/api/reset-password', otpVerifyRateLimiter, async (req, res) => {
     const { email, otp, newPassword } = req.body;
     const cleanEmail = (email || '').trim().toLowerCase();
     const cleanOtp = (otp || '').trim();
@@ -504,11 +593,16 @@ app.post('/api/reset-password', async (req, res) => {
         }
 
         if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+            const locked = await recordOtpFailure(user);
             return res.status(400).json({
                 success: false,
-                message: 'Your OTP session has expired or is invalid. Please request a new OTP.'
+                message: locked
+                    ? 'Too many incorrect OTP attempts. Please request a new OTP.'
+                    : 'Your OTP session has expired or is invalid. Please request a new OTP.'
             });
         }
+
+        clearOtpFailures(user.email);
 
         await updateUserById(user.id, {
             password: newPassword,
@@ -525,22 +619,29 @@ app.post('/api/reset-password', async (req, res) => {
         console.error('Reset password error:', error);
         return res.status(500).json({
             success: false,
-            message: 'Server error while resetting password.',
-            error: error.message
+            message: 'Server error while resetting password.'
         });
     }
 });
 
 // Login
-app.post('/api/login', async (req, res) => {
+app.post('/api/login', authRateLimiter, async (req, res) => {
     const { username, password } = req.body;
     try {
         const user = await findUserByLoginIdentifier(username);
 
         if (user && (await verifyPassword(user, password))) {
+            if (user.status === 'suspended' || user.status === 'inactive') {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Your account is currently suspended or inactive. Please contact support@cscorp.in.'
+                });
+            }
+
             // Check if user account is verified (admin accounts or verified users)
             if (user.role !== 'admin' && user.isVerified === false) {
-                const otp = Math.floor(100000 + Math.random() * 900000).toString();
+                const otp = generateSecureOtp();
+                clearOtpFailures(user.email);
                 await updateUserById(user.id, {
                     otp,
                     otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
@@ -558,9 +659,13 @@ app.post('/api/login', async (req, res) => {
             // Update lastLogin timestamp (non-blocking)
             updateUserById(user.id, { lastLogin: new Date() }).catch(() => {});
 
+            const token = signAuthToken(user);
+
             return res.json({
                 success: true,
+                token,
                 user: {
+                    id: user.id,
                     firstName: user.firstName || 'Admin',
                     lastName: user.lastName || 'User',
                     email: user.email,
@@ -574,7 +679,7 @@ app.post('/api/login', async (req, res) => {
         res.status(401).json({ success: false, message: 'Invalid username/email or password' });
     } catch (error) {
         console.error('Login error:', error);
-        res.status(500).json({ success: false, message: 'Server error', error: error.message });
+        res.status(500).json({ success: false, message: 'Server error' });
     }
 });
 
@@ -588,11 +693,12 @@ app.get('/api/articles', async (req, res) => {
     }
 });
 
-// Create Article
-app.post('/api/articles', async (req, res) => {
+// Create Article (Authenticated users)
+app.post('/api/articles', requireAuth, async (req, res) => {
     try {
         const newArticle = await createArticle({
             ...req.body,
+            authorEmail: req.authUser.email,
             status: 'pending'
         });
         res.status(201).json(newArticle);
@@ -601,8 +707,8 @@ app.post('/api/articles', async (req, res) => {
     }
 });
 
-// Update Article
-app.put('/api/articles/:id', async (req, res) => {
+// Update Article (Admin only)
+app.put('/api/articles/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -615,8 +721,8 @@ app.put('/api/articles/:id', async (req, res) => {
     }
 });
 
-// Approve Article (Admin Action)
-app.patch('/api/articles/:id/approve', async (req, res) => {
+// Approve Article (Admin only)
+app.patch('/api/articles/:id/approve', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -628,12 +734,12 @@ app.patch('/api/articles/:id/approve', async (req, res) => {
         }
         res.json({ success: true, message: 'Article successfully approved and published!', article: updatedArticle });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error approving article', error: error.message });
+        res.status(500).json({ success: false, message: 'Error approving article' });
     }
 });
 
-// Update Article Status (Admin Action: approve / reject / pending)
-app.patch('/api/articles/:id/status', async (req, res) => {
+// Update Article Status (Admin only: approve / reject / pending)
+app.patch('/api/articles/:id/status', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const { status } = req.body;
     if (!['pending', 'approved', 'rejected'].includes(status)) {
@@ -646,12 +752,12 @@ app.patch('/api/articles/:id/status', async (req, res) => {
         const updatedArticle = await updateArticleById(id, { status });
         res.json({ success: true, message: `Article status updated to ${status}`, article: updatedArticle });
     } catch (error) {
-        res.status(500).json({ success: false, message: 'Error updating article status', error: error.message });
+        res.status(500).json({ success: false, message: 'Error updating article status' });
     }
 });
 
-// Delete Article
-app.delete('/api/articles/:id', async (req, res) => {
+// Delete Article (Admin only)
+app.delete('/api/articles/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -664,20 +770,20 @@ app.delete('/api/articles/:id', async (req, res) => {
     }
 });
 
-// User Management Routes
+// User Management Routes (Admin only)
 
 // Get all users (Admin)
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireAdmin, async (req, res) => {
     try {
         const users = await listAllUsersSafe();
         res.json(users);
     } catch (error) {
-        res.status(500).json({ message: 'Error fetching users', error: error.message });
+        res.status(500).json({ message: 'Error fetching users' });
     }
 });
 
 // Create User (Admin)
-app.post('/api/users', async (req, res) => {
+app.post('/api/users', requireAdmin, async (req, res) => {
     const { firstName, lastName, email, username, password, phone, role } = req.body;
     try {
         const cleanEmail = (email || '').trim().toLowerCase();
@@ -685,6 +791,9 @@ app.post('/api/users', async (req, res) => {
 
         if (!cleanEmail) {
             return res.status(400).json({ message: 'Email address is required' });
+        }
+        if (!password || String(password).trim().length < 6) {
+            return res.status(400).json({ message: 'A password of at least 6 characters is required' });
         }
 
         const existing = await findDuplicateUser({ email: cleanEmail, username: cleanUsername || null });
@@ -705,7 +814,7 @@ app.post('/api/users', async (req, res) => {
             role: role || 'user',
             status: 'active',
             isVerified: true,
-            password: (password && password.trim()) ? password.trim() : '123456'
+            password: String(password).trim()
         });
 
         res.status(201).json(toSafeUser(newUser));
@@ -713,12 +822,12 @@ app.post('/api/users', async (req, res) => {
         if (error.code === 11000 || error.code === 'ER_DUP_ENTRY') {
             return res.status(400).json({ message: 'A user with this email or username already exists.' });
         }
-        res.status(500).json({ message: error.message || 'Error creating user', error: error.message });
+        res.status(500).json({ message: error.message || 'Error creating user' });
     }
 });
 
 // Update User (Admin)
-app.put('/api/users/:id', async (req, res) => {
+app.put('/api/users/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     const reqData = { ...req.body };
     try {
@@ -776,12 +885,12 @@ app.put('/api/users/:id', async (req, res) => {
         if (error.code === 11000 || error.code === 'ER_DUP_ENTRY') {
             return res.status(400).json({ message: 'A user with this email or username already exists.' });
         }
-        res.status(500).json({ message: error.message || 'Error updating user', error: error.message });
+        res.status(500).json({ message: error.message || 'Error updating user' });
     }
 });
 
-// Delete user
-app.delete('/api/users/:id', async (req, res) => {
+// Delete user (Admin)
+app.delete('/api/users/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -790,20 +899,17 @@ app.delete('/api/users/:id', async (req, res) => {
         await deleteUserById(id);
         res.json({ message: 'User deleted successfully' });
     } catch (error) {
-        res.status(500).json({ message: 'Error deleting user', error: error.message });
+        res.status(500).json({ message: 'Error deleting user' });
     }
 });
 
 // ==========================================
-// USER SELF-SERVICE PROFILE & ACTIVITY ROUTES
+// USER SELF-SERVICE PROFILE & ACTIVITY ROUTES (JWT Authenticated)
 // ==========================================
 
-// Get Current User Profile, Submitted Articles, and Purchases
-app.get('/api/user/profile', async (req, res) => {
-    const { email } = req.query;
-    if (!email) {
-        return res.status(400).json({ success: false, message: 'User email is required' });
-    }
+// Get Current User Profile, Submitted Articles, and Purchases (scoped to JWT user)
+app.get('/api/user/profile', requireAuth, async (req, res) => {
+    const email = req.authUser.email;
 
     try {
         const user = await findUserByEmail(email);
@@ -834,16 +940,14 @@ app.get('/api/user/profile', async (req, res) => {
         });
     } catch (error) {
         console.error('Error fetching user profile:', error);
-        res.status(500).json({ success: false, message: 'Error loading user profile', error: error.message });
+        res.status(500).json({ success: false, message: 'Error loading user profile' });
     }
 });
 
-// Update User Workspace Module Preferences
-app.put('/api/user/preferences', async (req, res) => {
-    const { email, enabledModules } = req.body;
-    if (!email) {
-        return res.status(400).json({ success: false, message: 'User email is required' });
-    }
+// Update User Workspace Module Preferences (scoped to JWT user)
+app.put('/api/user/preferences', requireAuth, async (req, res) => {
+    const email = req.authUser.email;
+    const { enabledModules } = req.body;
 
     try {
         const VALID_WORKSPACE_MODULES = ['khatakit', 'cslocker', 'articles', 'csdocs', 'csconnect', 'hub'];
@@ -864,6 +968,7 @@ app.put('/api/user/preferences', async (req, res) => {
             success: true,
             message: 'Workspace preferences updated successfully!',
             user: {
+                id: updatedUser.id,
                 firstName: updatedUser.firstName,
                 lastName: updatedUser.lastName,
                 email: updatedUser.email,
@@ -874,16 +979,14 @@ app.put('/api/user/preferences', async (req, res) => {
         });
     } catch (error) {
         console.error('Error updating user preferences:', error);
-        res.status(500).json({ success: false, message: 'Error updating preferences', error: error.message });
+        res.status(500).json({ success: false, message: 'Error updating preferences' });
     }
 });
 
-// Update User Profile Information
-app.put('/api/user/profile', async (req, res) => {
-    const { email, firstName, lastName, phone, designation, bio, socialLinks } = req.body;
-    if (!email) {
-        return res.status(400).json({ success: false, message: 'User email is required' });
-    }
+// Update User Profile Information (scoped to JWT user)
+app.put('/api/user/profile', requireAuth, async (req, res) => {
+    const email = req.authUser.email;
+    const { firstName, lastName, phone, designation, bio, socialLinks } = req.body;
 
     try {
         const updatedUser = await updateUserByEmail(email, {
@@ -902,14 +1005,15 @@ app.put('/api/user/profile', async (req, res) => {
         res.json({ success: true, message: 'Profile updated successfully!', user: toSafeUser(updatedUser) });
     } catch (error) {
         console.error('Error updating user profile:', error);
-        res.status(500).json({ success: false, message: 'Error updating profile', error: error.message });
+        res.status(500).json({ success: false, message: 'Error updating profile' });
     }
 });
 
-// Change User Password
-app.put('/api/user/change-password', async (req, res) => {
-    const { email, currentPassword, newPassword } = req.body;
-    if (!email || !currentPassword || !newPassword) {
+// Change User Password (scoped to JWT user)
+app.put('/api/user/change-password', requireAuth, async (req, res) => {
+    const email = req.authUser.email;
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword) {
         return res.status(400).json({ success: false, message: 'All password fields are required' });
     }
 
@@ -933,12 +1037,12 @@ app.put('/api/user/change-password', async (req, res) => {
         res.json({ success: true, message: 'Password changed successfully! Please use your new password next time.' });
     } catch (error) {
         console.error('Error changing password:', error);
-        res.status(500).json({ success: false, message: 'Error changing password', error: error.message });
+        res.status(500).json({ success: false, message: 'Error changing password' });
     }
 });
 
 // Contact Form Route (Connect with us & general inquiries)
-app.post('/api/contact', async (req, res) => {
+app.post('/api/contact', publicFormRateLimiter, async (req, res) => {
     try {
         const { name, email, phone, subject, message } = req.body;
         if (!name || !email || !message) {
@@ -990,7 +1094,7 @@ app.post('/api/contact', async (req, res) => {
 });
 
 // Course Enquiry Routes
-app.post('/api/enquiries', async (req, res) => {
+app.post('/api/enquiries', publicFormRateLimiter, async (req, res) => {
     try {
         const { name, email, phone, selectedItem, itemType, message } = req.body;
         if (!name || !email || !selectedItem) {
@@ -1032,7 +1136,7 @@ app.post('/api/enquiries', async (req, res) => {
     }
 });
 
-app.get('/api/enquiries', async (req, res) => {
+app.get('/api/enquiries', requireAdmin, async (req, res) => {
     try {
         const enquiries = await listEnquiries();
         res.json(enquiries);
@@ -1041,7 +1145,7 @@ app.get('/api/enquiries', async (req, res) => {
     }
 });
 
-app.put('/api/enquiries/:id', async (req, res) => {
+app.put('/api/enquiries/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -1054,7 +1158,7 @@ app.put('/api/enquiries/:id', async (req, res) => {
     }
 });
 
-app.delete('/api/enquiries/:id', async (req, res) => {
+app.delete('/api/enquiries/:id', requireAdmin, async (req, res) => {
     const { id } = req.params;
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
@@ -1067,17 +1171,21 @@ app.delete('/api/enquiries/:id', async (req, res) => {
     }
 });
 
-// Image Upload Endpoint
-app.post('/api/upload', upload.single('image'), (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ success: false, message: 'No file uploaded' });
-    }
-    // Respect explicit SERVER_URL or construct from request proxy headers
-    const serverBase = process.env.SERVER_URL
-        ? process.env.SERVER_URL.replace(/\/$/, '')
-        : `${req.protocol}://${req.get('host')}`;
-    const imageUrl = `${serverBase}/uploads/images/${req.file.filename}`;
-    res.json({ success: true, url: imageUrl });
+// Image Upload Endpoint (Authenticated, image-only, 5 MB max)
+app.post('/api/upload', requireAuth, (req, res) => {
+    upload.single('image')(req, res, (err) => {
+        if (err) {
+            return res.status(400).json({ success: false, message: err.message || 'Image upload failed' });
+        }
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'No file uploaded' });
+        }
+        const serverBase = process.env.SERVER_URL
+            ? process.env.SERVER_URL.replace(/\/$/, '')
+            : `${req.protocol}://${req.get('host')}`;
+        const imageUrl = `${serverBase}/uploads/images/${req.file.filename}`;
+        return res.json({ success: true, url: imageUrl });
+    });
 });
 
 // ==========================================================
@@ -1195,7 +1303,7 @@ app.post(['/api/thankyou/react', '/thankyou/react'], (req, res) => {
 });
 
 // 3. POST /api/thankyou/wish (Post wish)
-app.post(['/api/thankyou/wish', '/thankyou/wish'], async (req, res) => {
+app.post(['/api/thankyou/wish', '/thankyou/wish'], publicFormRateLimiter, async (req, res) => {
     const { name, message } = req.body;
     if (!message || !message.trim()) {
         return res.status(400).json({ success: false, message: 'Wish message is required.' });

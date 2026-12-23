@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import { useArticles } from '../context/ArticleContext';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import { 
     Check, Trash2, Clock, ShieldCheck, Edit, ExternalLink, Users, 
     FileText, Mail, Phone, Calendar, Plus, X, Save, Sparkles, 
@@ -63,7 +64,9 @@ const Admin = () => {
     const fetchUsers = async () => {
         setLoadingUsers(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/api/users`);
+            const response = await fetch(`${API_BASE_URL}/api/users`, {
+                headers: getAuthHeaders()
+            });
             const data = await response.json();
             setUsers(Array.isArray(data) ? data : []);
         } catch (error) {
@@ -76,7 +79,9 @@ const Admin = () => {
     const fetchEnquiries = async () => {
         setLoadingEnquiries(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/api/enquiries`);
+            const response = await fetch(`${API_BASE_URL}/api/enquiries`, {
+                headers: getAuthHeaders()
+            });
             const data = await response.json();
             setEnquiries(Array.isArray(data) ? data : []);
         } catch (error) {
@@ -90,7 +95,7 @@ const Admin = () => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/enquiries/${id}`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({ status: newStatus })
             });
             if (response.ok) {
@@ -105,7 +110,8 @@ const Admin = () => {
         if (!window.confirm('Are you sure you want to delete this enquiry?')) return;
         try {
             const response = await fetch(`${API_BASE_URL}/api/enquiries/${id}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: getAuthHeaders()
             });
             if (response.ok) {
                 setEnquiries(enquiries.filter(enq => (enq.id || enq._id) !== id));
@@ -171,7 +177,7 @@ const Admin = () => {
         try {
             const response = await fetch(url, {
                 method,
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify(payload)
             });
 
@@ -193,7 +199,8 @@ const Admin = () => {
 
         try {
             const response = await fetch(`${API_BASE_URL}/api/users/${userId}`, {
-                method: 'DELETE'
+                method: 'DELETE',
+                headers: getAuthHeaders()
             });
             if (response.ok) {
                 setUsers(users.filter(u => u._id !== userId));

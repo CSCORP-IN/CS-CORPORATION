@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders, getStoredAuthToken } from '../utils/authToken';
 import './CSLocker.css';
 
 const CATEGORIES = [
@@ -77,11 +78,11 @@ async function lockerFetchWithUser(userKey, subpath = '', options = {}) {
 
     for (const url of urls) {
         try {
-            const headers = {
+            const headers = getAuthHeaders({
                 Accept: 'application/json',
                 'X-User-Id': userKey,
                 ...(options.headers || {})
-            };
+            });
             if (!isFormData && !headers['Content-Type']) {
                 headers['Content-Type'] = 'application/json';
             }
@@ -148,8 +149,9 @@ const CSLocker = () => {
     const getDirectFileUrl = useCallback((docId, mode = 'preview') => {
         const candidates = getLockerCandidates(`/documents/${encodeURIComponent(docId)}/${mode}`);
         const base = candidates[0];
-        return `${base}?user_id=${encodeURIComponent(userKey)}`;
-    }, [userKey]);
+        const token = getStoredAuthToken();
+        return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+    }, []);
 
     const [downloadingId, setDownloadingId] = useState(null);
 
@@ -174,9 +176,9 @@ const CSLocker = () => {
 
             // Fetch file as Blob to guarantee same-origin download on all mobile & desktop browsers
             const res = await fetch(downloadUrl, {
-                headers: {
+                headers: getAuthHeaders({
                     'X-User-Id': userKey
-                }
+                })
             });
 
             if (!res.ok) {

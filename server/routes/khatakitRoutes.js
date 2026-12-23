@@ -14,6 +14,7 @@ import {
     KhataKitMonthlyPayment
 } from '../models/KhataKit.js';
 import { getPool, isMySQLConnected, generateId } from '../db/mysql.js';
+import { requireAuth } from '../middleware/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,16 +81,9 @@ function getUserFallback(userId) {
 
 const isMongoConnected = () => mongoose.connection.readyState === 1;
 
-// Middleware: Require authenticated user_id for all KhataKit routes
-router.use((req, res, next) => {
-    const rawUserId = req.headers['x-user-id'] || req.query.user_id || req.body?.user_id;
-    if (!rawUserId || String(rawUserId).trim() === '') {
-        return res.status(401).json({
-            success: false,
-            error: 'Authentication required. Please sign in to access your personal KhataKit expenses.'
-        });
-    }
-    req.khataUserId = String(rawUserId).toLowerCase().trim();
+// Middleware: Require valid JWT Bearer token for all KhataKit routes (prevents X-User-Id spoofing)
+router.use(requireAuth, (req, res, next) => {
+    req.khataUserId = req.authUser.email;
     next();
 });
 

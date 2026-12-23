@@ -1,5 +1,6 @@
 import API_BASE_URL from '../config';
 import React, { createContext, useContext, useState } from 'react';
+import { isValidJwtFormat, getStoredAuthToken, getAuthHeaders } from '../utils/authToken';
 
 const AuthContext = createContext();
 
@@ -25,8 +26,8 @@ const getNativeAppStoredAuth = () => {
         if (typeof window !== 'undefined' && window.AndroidAuthBridge) {
             const token = window.AndroidAuthBridge.getSavedToken();
             const userStr = window.AndroidAuthBridge.getSavedUser();
-            if (token === 'true' && userStr) {
-                return { isAuthenticated: true, user: JSON.parse(userStr) };
+            if (isValidJwtFormat(token) && userStr) {
+                return { isAuthenticated: true, token, user: JSON.parse(userStr) };
             }
         }
     } catch (e) {}
@@ -43,14 +44,13 @@ export const AuthProvider = ({ children }) => {
                 return true;
             }
             if (isApp) {
-                // In App: Remember login permanently via localStorage
                 return (
-                    localStorage.getItem('auth_token') === 'true' ||
-                    sessionStorage.getItem('auth_token') === 'true'
+                    isValidJwtFormat(localStorage.getItem('auth_token')) ||
+                    isValidJwtFormat(sessionStorage.getItem('auth_token'))
                 );
             }
-            // In Normal Browser: Strict session-only (cleared when browser / tab is closed)
-            return sessionStorage.getItem('auth_token') === 'true';
+            // In Normal Browser: Strict session-only with verified JWT format
+            return isValidJwtFormat(sessionStorage.getItem('auth_token'));
         } catch (e) {
             return false;
         }
@@ -62,40 +62,48 @@ export const AuthProvider = ({ children }) => {
                 return nativeAuth.user;
             }
             if (isApp) {
+                const appToken =
+                    (isValidJwtFormat(localStorage.getItem('auth_token')) && localStorage.getItem('auth_token')) ||
+                    (isValidJwtFormat(sessionStorage.getItem('auth_token')) && sessionStorage.getItem('auth_token'));
                 const savedAppUser =
                     localStorage.getItem('auth_user') ||
                     sessionStorage.getItem('auth_user');
-                if (savedAppUser) {
-                    localStorage.setItem('auth_token', 'true');
+                if (appToken && savedAppUser) {
+                    localStorage.setItem('auth_token', appToken);
                     localStorage.setItem('auth_user', savedAppUser);
                     return JSON.parse(savedAppUser);
                 }
                 return null;
             }
-            // Browser: Session storage only
+            // Browser: Session storage only (must have valid JWT token)
+            const sessionToken = sessionStorage.getItem('auth_token');
             const savedBrowserUser = sessionStorage.getItem('auth_user');
-            return savedBrowserUser ? JSON.parse(savedBrowserUser) : null;
+            return (isValidJwtFormat(sessionToken) && savedBrowserUser) ? JSON.parse(savedBrowserUser) : null;
         } catch (e) {
             return null;
         }
     });
 
-    const persistAuthSession = (userObj) => {
-        setIsAuthenticated(true);
+    const persistAuthSession = (userObj, jwtToken = null) => {
+        const effectiveToken = isValidJwtFormat(jwtToken) ? jwtToken : getStoredAuthToken();
+        setIsAuthenticated(Boolean(effectiveToken));
         setUser(userObj);
         try {
             const serialized = JSON.stringify(userObj);
-            // Session storage
-            sessionStorage.setItem('auth_token', 'true');
+            if (effectiveToken) {
+                sessionStorage.setItem('auth_token', effectiveToken);
+            }
             sessionStorage.setItem('auth_user', serialized);
 
             if (isApp) {
                 // 1. Android Native SharedPreferences (Guaranteed persistent across app kills)
-                if (window.AndroidAuthBridge && window.AndroidAuthBridge.saveUserSession) {
-                    window.AndroidAuthBridge.saveUserSession('true', serialized);
+                if (effectiveToken && window.AndroidAuthBridge && window.AndroidAuthBridge.saveUserSession) {
+                    window.AndroidAuthBridge.saveUserSession(effectiveToken, serialized);
                 }
                 // 2. LocalStorage permanent storage
-                localStorage.setItem('auth_token', 'true');
+                if (effectiveToken) {
+                    localStorage.setItem('auth_token', effectiveToken);
+                }
                 localStorage.setItem('auth_user', serialized);
             } else {
                 // If normal desktop / mobile browser: Do NOT keep permanent token
@@ -113,8 +121,8 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ username, password })
             });
             const data = await response.json();
-            if (data.success) {
-                persistAuthSession(data.user);
+            if (data.success && data.token) {
+                persistAuthSession(data.user, data.token);
                 return { success: true, role: data.user.role };
             }
             if (data.requireOtp) {
@@ -156,8 +164,8 @@ export const AuthProvider = ({ children }) => {
                 body: JSON.stringify({ email, otp })
             });
             const data = await response.json();
-            if (data.success) {
-                persistAuthSession(data.user);
+            if (data.success && data.token) {
+                persistAuthSession(data.user, data.token);
                 return { success: true, role: data.user.role, message: data.message };
             }
             return { success: false, message: data.message || 'Invalid or expired OTP' };
@@ -239,7 +247,7 @@ export const AuthProvider = ({ children }) => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/user/preferences`, {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
                 body: JSON.stringify({ email: user.email, enabledModules })
             });
             const data = await response.json();
