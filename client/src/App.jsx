@@ -92,6 +92,8 @@ function AppRoutes() {
           {/* Guest Home / Chaudhary & Sons Portal */}
           <Route path="/guest" element={<ChaudharySons />} />
           <Route path="/chaudhary-and-sons" element={<ChaudharySons />} />
+          <Route path="/about" element={<ChaudharySons />} />
+          <Route path="/contact" element={<ChaudharySons />} />
           <Route path="/ankit-chaudhary" element={<Home />} />
           <Route path="/ankit" element={<Navigate to="/ankit-chaudhary" replace />} />
           <Route path="/anant-chaudhary" element={<AnantPortfolio />} />
@@ -113,6 +115,7 @@ function AppRoutes() {
           <Route path="/cslocker" element={<CSLocker />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
+          <Route path="/terms" element={<PrivacyPolicy />} />
         </Routes>
       </main>
       {!isThankYouPage && <Footer />}

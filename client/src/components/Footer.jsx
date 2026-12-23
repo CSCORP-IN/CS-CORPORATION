@@ -8,7 +8,7 @@ const Footer = () => {
     const [copied, setCopied] = useState(false);
 
     const handleCopyEmail = () => {
-        navigator.clipboard.writeText("admin@cscorp.in");
+        navigator.clipboard.writeText("support@cscorp.in");
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
     };
@@ -33,13 +33,13 @@ const Footer = () => {
                             CS Corporation (cscorp.in • Chaudhary & Sons Corporation) is the foundational parent enterprise driving mission-critical IBM Maximo architecture, supply chain distribution, and technical knowledge platforms.
                         </p>
                         <div className="footer-social-cluster">
-                            <a href="https://github.com" target="_blank" rel="noopener noreferrer" className="social-icon-btn" aria-label="GitHub">
+                            <a href="https://github.com/CSCORP-IN" target="_blank" rel="noopener noreferrer" className="social-icon-btn" aria-label="GitHub">
                                 <Github size={18} />
                             </a>
-                            <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer" className="social-icon-btn" aria-label="LinkedIn">
+                            <a href="https://ankitchaudhary.com" target="_blank" rel="noopener noreferrer" className="social-icon-btn" aria-label="LinkedIn">
                                 <Linkedin size={18} />
                             </a>
-                            <a href="mailto:admin@cscorp.in" className="social-icon-btn" aria-label="Email">
+                            <a href="mailto:support@cscorp.in" className="social-icon-btn" aria-label="Email">
                                 <Mail size={18} />
                             </a>
                         </div>
@@ -75,7 +75,7 @@ const Footer = () => {
                         <p className="footer-contact-note">Available for high-impact enterprise consultations & MAS migration advisory.</p>
                         <button onClick={handleCopyEmail} className="footer-copy-pill">
                             {copied ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
-                            <span>{copied ? 'Copied to Clipboard!' : 'admin@cscorp.in'}</span>
+                            <span>{copied ? 'Copied to Clipboard!' : 'support@cscorp.in'}</span>
                         </button>
                     </div>
 
@@ -86,7 +86,13 @@ const Footer = () => {
                     <p>
                         {`© ${new Date().getFullYear()} CS Corporation (Chaudhary & Sons Corporation) • cscorp.in. All rights reserved.`}
                         {' • '}
+                        <Link to="/about" style={{ color: '#ea580c', fontWeight: 600, textDecoration: 'none' }}>About</Link>
+                        {' • '}
+                        <Link to="/contact" style={{ color: '#ea580c', fontWeight: 600, textDecoration: 'none' }}>Contact</Link>
+                        {' • '}
                         <Link to="/privacy-policy" style={{ color: '#ea580c', fontWeight: 600, textDecoration: 'none' }}>Privacy Policy</Link>
+                        {' • '}
+                        <Link to="/terms" style={{ color: '#ea580c', fontWeight: 600, textDecoration: 'none' }}>Terms</Link>
                     </p>
                     <div className="footer-status-pill">
                         <span className="live-status-dot"></span>

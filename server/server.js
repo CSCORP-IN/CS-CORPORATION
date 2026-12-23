@@ -13,6 +13,13 @@ import dns from 'dns';
 import User from './models/User.js';
 import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
+import agentReadinessRoutes, {
+    attachAgentLinkHeaders,
+    prefersMarkdown,
+    sendMarkdownForPath,
+    isKnownSpaRoute,
+    sendNotFoundResponse
+} from './routes/agentReadinessRoutes.js';
 import { sendOTPEmail, sendPasswordResetOTPEmail, sendContactEmail, sendEnquiryEmail } from './utils/emailService.js';
 import { initMySQL, isMySQLConnected, getMySQLStatus } from './db/mysql.js';
 import { runMongoToMysqlMigrationIfNeeded, getMigrationStatus } from './db/mongoToMysqlMigration.js';
@@ -209,22 +216,38 @@ app.get(['/health', '/api/health'], async (req, res) => {
     return res.status(200).json(basePayload);
 });
 
-// Serve built React SPA assets when running as a unified full-stack app
+// Agent-readiness discovery endpoints (/.well-known/mcp/server-card.json, /robots.txt, /sitemap.xml, /llms.txt)
+app.use(agentReadinessRoutes);
+
+// Serve built React SPA static assets (index: false so '/' passes through Markdown negotiation & Link headers)
 if (existsSync(CLIENT_DIST_DIR)) {
-    app.use(express.static(CLIENT_DIST_DIR));
+    app.use(express.static(CLIENT_DIST_DIR, { index: false }));
 }
 
-// Preserve JSON status on '/' for API/health checks, while serving React SPA for browsers
+// Homepage: Markdown for Accept: text/markdown, JSON for explicit application/json, HTML + Link headers otherwise
 app.get('/', (req, res) => {
-    if (existsSync(CLIENT_INDEX_HTML) && isBrowserNavigation(req)) {
-        return res.sendFile(CLIENT_INDEX_HTML);
+    if (prefersMarkdown(req)) {
+        return sendMarkdownForPath(req, res);
     }
-    return res.status(200).json({
-        status: 'ok',
-        service: 'Chaudhary & Sons API',
-        uptime: process.uptime(),
-        timestamp: new Date().toISOString()
-    });
+
+    const accept = String(req.headers.accept || '').toLowerCase();
+    const wantsJsonOnly =
+        accept.includes('application/json') &&
+        !accept.includes('text/html') &&
+        !accept.includes('*/*');
+
+    if (wantsJsonOnly || !existsSync(CLIENT_INDEX_HTML)) {
+        attachAgentLinkHeaders(res);
+        return res.status(200).json({
+            status: 'ok',
+            service: 'Chaudhary & Sons API',
+            uptime: process.uptime(),
+            timestamp: new Date().toISOString()
+        });
+    }
+
+    attachAgentLinkHeaders(res);
+    return res.sendFile(CLIENT_INDEX_HTML);
 });
 
 // Prevent browser page navigations to SPA routes from colliding with legacy non-/api aliases
@@ -234,6 +257,7 @@ app.use((req, res, next) => {
         isBrowserNavigation(req) &&
         ['/thankyou', '/khatakit', '/cslocker'].includes(req.path)
     ) {
+        attachAgentLinkHeaders(res);
         return res.sendFile(CLIENT_INDEX_HTML);
     }
     return next();
@@ -1424,18 +1448,24 @@ app.use(['/api/khatakit', '/khatakit'], khatakitRoutes);
 app.use(['/api/cslocker', '/cslocker'], cslockerRoutes);
 
 // ==========================================================
-// SPA FALLBACK (Serve React index.html for client-side routes)
+// SPA FALLBACK (Known routes only) + REAL HTTP 404 FOR MISSING PAGES
 // ==========================================================
-app.use((req, res, next) => {
+app.use((req, res) => {
     if (
         req.method === 'GET' &&
         !req.path.startsWith('/api') &&
         !req.path.startsWith('/uploads') &&
-        existsSync(CLIENT_INDEX_HTML)
+        isKnownSpaRoute(req.path)
     ) {
-        return res.sendFile(CLIENT_INDEX_HTML);
+        if (prefersMarkdown(req)) {
+            return sendMarkdownForPath(req, res);
+        }
+        if (existsSync(CLIENT_INDEX_HTML)) {
+            attachAgentLinkHeaders(res);
+            return res.sendFile(CLIENT_INDEX_HTML);
+        }
     }
-    return next();
+    return sendNotFoundResponse(req, res);
 });
 
 // Global JSON Error Handler (prevents stack trace leaks & cleanly formats CORS / malformed JSON errors)
