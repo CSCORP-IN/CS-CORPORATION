@@ -1,31 +1,122 @@
 /**
- * Email Service for Sending 6-Digit OTP Verification, Contact Inquiries, and Course Enquiries via Brevo API
+ * Email Service for Sending 6-Digit OTP Verification, Contact Inquiries, and Course Enquiries
+ * Primary: Hostinger Mail API (https://api.mail.hostinger.com)
+ * Fallback: Brevo Transactional Email API (when HOSTINGER_MAIL_API_TOKEN is not configured)
  */
 
+const HOSTINGER_MAIL_API_BASE = 'https://api.mail.hostinger.com';
+
+// Cache resolved mailboxResourceId per token + senderEmail so /api/v1/me is called once per process
+let cachedMailboxLookup = {
+    cacheKey: null,
+    resourceId: null
+};
+
 const getEmailConfig = () => {
+    const senderEmail = process.env.EMAIL_FROM || 'support@cscorp.in';
     return {
-        brevoApiKey: process.env.BREVO_API_KEY,
-        adminEmail: process.env.ADMIN_EMAIL || 'admin@cscorp.in',
-        senderEmail: process.env.EMAIL_FROM || 'admin@cscorp.in',
+        hostingerMailToken: process.env.HOSTINGER_MAIL_API_TOKEN?.trim(),
+        hostingerMailboxId: process.env.HOSTINGER_MAILBOX_ID?.trim(),
+        brevoApiKey: process.env.BREVO_API_KEY?.trim(),
+        adminEmail: process.env.ADMIN_EMAIL || senderEmail,
+        senderEmail,
         senderName: process.env.EMAIL_FROM_NAME || 'Chaudhary & Sons'
     };
 };
 
 /**
- * Send 6-Digit OTP Verification Email for User Signup
+ * Resolve Hostinger Mail API mailboxResourceId (uses HOSTINGER_MAILBOX_ID env or auto-discovers via GET /api/v1/me)
  */
-export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
-    const { brevoApiKey, senderEmail, senderName } = getEmailConfig();
-
-    // If no API key configured, use local dev logger fallback
-    if (!brevoApiKey) {
-        console.log('--------------------------------------------------');
-        console.log(`[EMAIL DEV MOCK] Destination: ${email}`);
-        console.log(`[EMAIL DEV MOCK] 6-Digit OTP: ${otp}`);
-        console.log('--------------------------------------------------');
-        return true;
+const resolveHostingerMailboxId = async (token, senderEmail, configuredMailboxId) => {
+    if (configuredMailboxId) {
+        return configuredMailboxId;
     }
 
+    const cacheKey = `${token.slice(0, 12)}:${senderEmail.toLowerCase()}`;
+    if (cachedMailboxLookup.cacheKey === cacheKey && cachedMailboxLookup.resourceId) {
+        return cachedMailboxLookup.resourceId;
+    }
+
+    const response = await fetch(`${HOSTINGER_MAIL_API_BASE}/api/v1/me`, {
+        method: 'GET',
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json'
+        }
+    });
+
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Hostinger Mail API /api/v1/me failed (${response.status}): ${errText}`);
+    }
+
+    const json = await response.json();
+    const mailboxes = json?.data?.mailboxes || json?.mailboxes || [];
+
+    if (!Array.isArray(mailboxes) || mailboxes.length === 0) {
+        throw new Error('Hostinger Mail API returned no accessible mailboxes for this token.');
+    }
+
+    const matched =
+        mailboxes.find((m) => m?.address?.toLowerCase() === senderEmail.toLowerCase()) ||
+        mailboxes[0];
+
+    const resourceId = matched?.resourceId || matched?.id;
+    if (!resourceId) {
+        throw new Error('Hostinger Mail API mailbox object is missing resourceId.');
+    }
+
+    cachedMailboxLookup = { cacheKey, resourceId };
+    console.log(`[HOSTINGER MAIL API] Resolved mailbox ${matched.address || senderEmail} -> ${resourceId}`);
+    return resourceId;
+};
+
+/**
+ * Send email via Hostinger Mail API (POST /api/v1/mailboxes/{mailboxResourceId}/send)
+ */
+const sendViaHostingerMailApi = async ({ to, subject, html, text, senderName, senderEmail, token, configuredMailboxId }) => {
+    const mailboxResourceId = await resolveHostingerMailboxId(token, senderEmail, configuredMailboxId);
+
+    const payload = {
+        to: Array.isArray(to) ? to : [to],
+        displayName: senderName,
+        subject,
+        html
+    };
+
+    if (text) {
+        payload.text = text;
+    }
+
+    const response = await fetch(
+        `${HOSTINGER_MAIL_API_BASE}/api/v1/mailboxes/${encodeURIComponent(mailboxResourceId)}/send`,
+        {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        }
+    );
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        // Reset cached mailbox ID on auth/not-found errors so next request re-resolves
+        if (response.status === 404 || response.status === 401 || response.status === 403) {
+            cachedMailboxLookup = { cacheKey: null, resourceId: null };
+        }
+        throw new Error(`Hostinger Mail API send failed (${response.status}): ${errorText}`);
+    }
+
+    return true;
+};
+
+/**
+ * Send email via Brevo Transactional Email API (legacy/fallback provider)
+ */
+const sendViaBrevoApi = async ({ toEmail, toName, subject, html, senderEmail, senderName, replyTo, brevoApiKey }) => {
     const payload = {
         sender: {
             name: senderName,
@@ -33,12 +124,113 @@ export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
         },
         to: [
             {
-                email: email,
-                name: recipientName
+                email: toEmail,
+                name: toName || toEmail
             }
         ],
-        subject: "Your 6-Digit Verification Code | Chaudhary & Sons",
-        htmlContent: `
+        subject,
+        htmlContent: html
+    };
+
+    if (replyTo?.email) {
+        payload.replyTo = replyTo;
+    }
+
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+            'api-key': brevoApiKey,
+            'Content-Type': 'application/json',
+            'accept': 'application/json'
+        },
+        body: JSON.stringify(payload)
+    });
+
+    if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Brevo API failed (${response.status}): ${errorText}`);
+    }
+
+    return true;
+};
+
+/**
+ * Unified dispatcher: uses Hostinger Mail API when HOSTINGER_MAIL_API_TOKEN is set,
+ * otherwise falls back to Brevo if BREVO_API_KEY is configured.
+ */
+const dispatchEmail = async ({ toEmail, toName, subject, html, text, replyTo, logLabel }) => {
+    const {
+        hostingerMailToken,
+        hostingerMailboxId,
+        brevoApiKey,
+        senderEmail,
+        senderName
+    } = getEmailConfig();
+
+    if (hostingerMailToken) {
+        try {
+            await sendViaHostingerMailApi({
+                to: [toEmail],
+                subject,
+                html,
+                text,
+                senderName,
+                senderEmail,
+                token: hostingerMailToken,
+                configuredMailboxId: hostingerMailboxId
+            });
+            console.log(`[HOSTINGER MAIL API] ${logLabel} sent to: ${toEmail}`);
+            return { sent: true, provider: 'hostinger' };
+        } catch (err) {
+            console.error(`[HOSTINGER MAIL API ERROR] ${logLabel}:`, err.message);
+            // Fall through to Brevo only if configured as backup
+            if (!brevoApiKey) {
+                return { sent: false, provider: 'hostinger', error: err.message };
+            }
+            console.warn(`[EMAIL FALLBACK] Attempting Brevo fallback for ${logLabel}...`);
+        }
+    }
+
+    if (brevoApiKey) {
+        try {
+            await sendViaBrevoApi({
+                toEmail,
+                toName,
+                subject,
+                html,
+                senderEmail,
+                senderName,
+                replyTo,
+                brevoApiKey
+            });
+            console.log(`[BREVO API] ${logLabel} sent to: ${toEmail}`);
+            return { sent: true, provider: 'brevo' };
+        } catch (err) {
+            console.error(`[BREVO API ERROR] ${logLabel}:`, err.message);
+            return { sent: false, provider: 'brevo', error: err.message };
+        }
+    }
+
+    return { sent: false, provider: 'none', error: 'No email provider configured' };
+};
+
+/**
+ * Send 6-Digit OTP Verification Email for User Signup
+ */
+export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
+    const { hostingerMailToken, brevoApiKey } = getEmailConfig();
+
+    if (!hostingerMailToken && !brevoApiKey) {
+        console.log('--------------------------------------------------');
+        console.log(`[EMAIL DEV MOCK] Destination: ${email}`);
+        console.log(`[EMAIL DEV MOCK] 6-Digit OTP: ${otp}`);
+        console.log('--------------------------------------------------');
+        return true;
+    }
+
+    const subject = "Your 6-Digit Verification Code | Chaudhary & Sons";
+    const text = `Hello ${recipientName},\n\nYour 6-digit verification OTP for Chaudhary & Sons Knowledge Hub is: ${otp}\n\nThis code is valid for 10 minutes. Do not share this OTP with anyone.`;
+    const html = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
                 <div style="background: #09090b; padding: 28px 24px; text-align: center;">
                     <h1 style="color: #ffffff; font-size: 22px; font-weight: 800; margin: 0; letter-spacing: 0.05em;">CHAUDHARY &amp; SONS</h1>
@@ -71,50 +263,34 @@ export const sendOTPEmail = async (email, otp, recipientName = 'User') => {
                     </p>
                 </div>
             </div>
-        `
-    };
+        `;
 
-    try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'api-key': brevoApiKey,
-                'Content-Type': 'application/json',
-                'accept': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
+    const result = await dispatchEmail({
+        toEmail: email,
+        toName: recipientName,
+        subject,
+        html,
+        text,
+        logLabel: 'Signup OTP'
+    });
 
-        if (response.ok) {
-            console.log(`[EMAIL API] OTP successfully sent to: ${email}`);
-            return true;
-        } else {
-            const errorText = await response.text();
-            console.error('[EMAIL API ERROR]', errorText);
-            console.log('--------------------------------------------------');
-            console.log(`[EMAIL BACKUP LOG] Destination: ${email}`);
-            console.log(`[EMAIL BACKUP LOG] 6-Digit OTP: ${otp}`);
-            console.log('--------------------------------------------------');
-            return true;
-        }
-    } catch (err) {
-        console.error('[EMAIL NETWORK ERROR]', err.message);
+    if (!result.sent) {
         console.log('--------------------------------------------------');
         console.log(`[EMAIL BACKUP LOG] Destination: ${email}`);
         console.log(`[EMAIL BACKUP LOG] 6-Digit OTP: ${otp}`);
         console.log('--------------------------------------------------');
-        return true;
     }
+
+    return true;
 };
 
 /**
  * Send 6-Digit Password Reset OTP Email for Forgot Password Flow
  */
 export const sendPasswordResetOTPEmail = async (email, otp, recipientName = 'User') => {
-    const { brevoApiKey, senderEmail, senderName } = getEmailConfig();
+    const { hostingerMailToken, brevoApiKey } = getEmailConfig();
 
-    // If no API key configured, use local dev logger fallback
-    if (!brevoApiKey) {
+    if (!hostingerMailToken && !brevoApiKey) {
         console.log('--------------------------------------------------');
         console.log(`[PASSWORD RESET OTP DEV MOCK] Destination: ${email}`);
         console.log(`[PASSWORD RESET OTP DEV MOCK] 6-Digit OTP: ${otp}`);
@@ -122,19 +298,9 @@ export const sendPasswordResetOTPEmail = async (email, otp, recipientName = 'Use
         return true;
     }
 
-    const payload = {
-        sender: {
-            name: senderName,
-            email: senderEmail
-        },
-        to: [
-            {
-                email: email,
-                name: recipientName
-            }
-        ],
-        subject: "Password Reset OTP Code | Chaudhary & Sons",
-        htmlContent: `
+    const subject = "Password Reset OTP Code | Chaudhary & Sons";
+    const text = `Hello ${recipientName},\n\nWe received a request to reset the password for your Chaudhary & Sons account (${email}).\nYour 6-digit password reset OTP is: ${otp}\n\nThis code is valid for 10 minutes. If you did not request a password reset, please ignore this email.`;
+    const html = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
                 <div style="background: #09090b; padding: 28px 24px; text-align: center;">
                     <h1 style="color: #ffffff; font-size: 22px; font-weight: 800; margin: 0; letter-spacing: 0.05em;">CHAUDHARY &amp; SONS</h1>
@@ -167,54 +333,38 @@ export const sendPasswordResetOTPEmail = async (email, otp, recipientName = 'Use
                     </p>
                 </div>
             </div>
-        `
-    };
+        `;
 
-    try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'api-key': brevoApiKey,
-                'Content-Type': 'application/json',
-                'accept': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
+    const result = await dispatchEmail({
+        toEmail: email,
+        toName: recipientName,
+        subject,
+        html,
+        text,
+        logLabel: 'Password Reset OTP'
+    });
 
-        if (response.ok) {
-            console.log(`[EMAIL API] Password Reset OTP successfully sent to: ${email}`);
-            return true;
-        } else {
-            const errorText = await response.text();
-            console.error('[EMAIL API ERROR]', errorText);
-            console.log('--------------------------------------------------');
-            console.log(`[PASSWORD RESET BACKUP LOG] Destination: ${email}`);
-            console.log(`[PASSWORD RESET BACKUP LOG] 6-Digit OTP: ${otp}`);
-            console.log('--------------------------------------------------');
-            return true;
-        }
-    } catch (err) {
-        console.error('[EMAIL NETWORK ERROR]', err.message);
+    if (!result.sent) {
         console.log('--------------------------------------------------');
         console.log(`[PASSWORD RESET BACKUP LOG] Destination: ${email}`);
         console.log(`[PASSWORD RESET BACKUP LOG] 6-Digit OTP: ${otp}`);
         console.log('--------------------------------------------------');
-        return true;
     }
+
+    return true;
 };
 
 /**
- * Send Contact Notification Email to Admin (admin@cscorp.in) + Confirmation to User
+ * Send Contact Notification Email to Admin (support@cscorp.in) + Confirmation to User
  */
 export const sendContactEmail = async ({ name, email, phone, subject, message }) => {
-    const { brevoApiKey, adminEmail, senderEmail, senderName } = getEmailConfig();
+    const { hostingerMailToken, brevoApiKey, adminEmail } = getEmailConfig();
     const formattedSubject = subject || 'New General Inquiry';
     const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
     console.log(`[CONTACT INQUIRY] New contact from ${name} (${email}): ${formattedSubject}`);
 
-    // If no API key configured, log in dev mode
-    if (!brevoApiKey) {
+    if (!hostingerMailToken && !brevoApiKey) {
         console.log('==================================================');
         console.log(`[CONTACT DEV MOCK] To Admin: ${adminEmail}`);
         console.log(`[CONTACT DEV MOCK] From: ${name} <${email}>`);
@@ -225,24 +375,9 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
         return true;
     }
 
-    // 1. Email payload to Admin (admin@cscorp.in)
-    const adminPayload = {
-        sender: {
-            name: senderName,
-            email: senderEmail
-        },
-        to: [
-            {
-                email: adminEmail,
-                name: "Chaudhary & Sons Admin"
-            }
-        ],
-        replyTo: {
-            email: email,
-            name: name
-        },
-        subject: `📬 [New Inquiry] ${formattedSubject} - ${name}`,
-        htmlContent: `
+    const adminSubject = `📬 [New Inquiry] ${formattedSubject} - ${name}`;
+    const adminText = `New Contact Inquiry (${timestamp} IST)\n\nName: ${name}\nEmail: ${email}\n${phone ? `Phone: ${phone}\n` : ''}Subject: ${formattedSubject}\n\nMessage:\n${message}`;
+    const adminHtml = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 620px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.08);">
                 <div style="background: linear-gradient(135deg, #09090b 0%, #1c1917 100%); padding: 30px 26px; border-bottom: 3px solid #ea580c;">
                     <span style="display: inline-block; background: rgba(234, 88, 12, 0.15); border: 1px solid rgba(234, 88, 12, 0.35); color: #ea580c; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px;">
@@ -296,23 +431,11 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
                     </p>
                 </div>
             </div>
-        `
-    };
+        `;
 
-    // 2. Automated acknowledgment payload to User
-    const userAckPayload = {
-        sender: {
-            name: senderName,
-            email: senderEmail
-        },
-        to: [
-            {
-                email: email,
-                name: name
-            }
-        ],
-        subject: `Thank you for contacting Chaudhary & Sons | Inquiry Received`,
-        htmlContent: `
+    const userAckSubject = `Thank you for contacting Chaudhary & Sons | Inquiry Received`;
+    const userAckText = `Dear ${name},\n\nThank you for reaching out to us. We have received your inquiry regarding "${formattedSubject}".\nA member of our team will review your message and get in touch with you shortly.\n\nFor urgent inquiries, contact us at ${adminEmail}.`;
+    const userAckHtml = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
                 <div style="background: #09090b; padding: 26px 24px; text-align: center;">
                     <h1 style="color: #ffffff; font-size: 20px; font-weight: 800; margin: 0; letter-spacing: 0.05em;">CHAUDHARY &amp; SONS</h1>
@@ -335,7 +458,7 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
                         A member of our team will review your message and get in touch with you shortly.
                     </p>
                     <p style="color: #71717a; font-size: 12px; margin: 0;">
-                        For urgent inquiries, feel free to reply directly to this email or contact us at <a href="mailto:admin@cscorp.in" style="color: #ea580c;">admin@cscorp.in</a>.
+                        For urgent inquiries, feel free to reply directly to this email or contact us at <a href="mailto:${adminEmail}" style="color: #ea580c;">${adminEmail}</a>.
                     </p>
                 </div>
 
@@ -345,60 +468,40 @@ export const sendContactEmail = async ({ name, email, phone, subject, message })
                     </p>
                 </div>
             </div>
-        `
-    };
+        `;
 
-    try {
-        // Send email to Admin
-        const adminRes = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'api-key': brevoApiKey,
-                'Content-Type': 'application/json',
-                'accept': 'application/json'
-            },
-            body: JSON.stringify(adminPayload)
-        });
+    await dispatchEmail({
+        toEmail: adminEmail,
+        toName: "Chaudhary & Sons Admin",
+        subject: adminSubject,
+        html: adminHtml,
+        text: adminText,
+        replyTo: { email, name },
+        logLabel: 'Contact Inquiry (Admin)'
+    });
 
-        if (adminRes.ok) {
-            console.log(`[EMAIL API] Contact inquiry successfully forwarded to admin: ${adminEmail}`);
-        } else {
-            const errText = await adminRes.text();
-            console.error('[EMAIL API ADMIN ERROR]', errText);
-        }
+    await dispatchEmail({
+        toEmail: email,
+        toName: name,
+        subject: userAckSubject,
+        html: userAckHtml,
+        text: userAckText,
+        logLabel: 'Contact Inquiry (User Ack)'
+    });
 
-        // Send acknowledgment email to user (non-blocking failure)
-        try {
-            await fetch('https://api.brevo.com/v3/smtp/email', {
-                method: 'POST',
-                headers: {
-                    'api-key': brevoApiKey,
-                    'Content-Type': 'application/json',
-                    'accept': 'application/json'
-                },
-                body: JSON.stringify(userAckPayload)
-            });
-        } catch (ackErr) {
-            console.warn('[EMAIL API USER ACK WARNING]', ackErr.message);
-        }
-
-        return true;
-    } catch (err) {
-        console.error('[EMAIL API NETWORK ERROR]', err.message);
-        return true;
-    }
+    return true;
 };
 
 /**
  * Send Course / Training Enquiry Notification Email
  */
 export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemType, message }) => {
-    const { brevoApiKey, adminEmail, senderEmail, senderName } = getEmailConfig();
+    const { hostingerMailToken, brevoApiKey, adminEmail } = getEmailConfig();
     const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
 
     console.log(`[COURSE ENQUIRY] New enquiry from ${name} (${email}) for: ${selectedItem}`);
 
-    if (!brevoApiKey) {
+    if (!hostingerMailToken && !brevoApiKey) {
         console.log('==================================================');
         console.log(`[ENQUIRY DEV MOCK] To Admin: ${adminEmail}`);
         console.log(`[ENQUIRY DEV MOCK] Student: ${name} <${email}>, Phone: ${phone || 'N/A'}`);
@@ -408,23 +511,9 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
         return true;
     }
 
-    const payload = {
-        sender: {
-            name: senderName,
-            email: senderEmail
-        },
-        to: [
-            {
-                email: adminEmail,
-                name: "Chaudhary & Sons Admin"
-            }
-        ],
-        replyTo: {
-            email: email,
-            name: name
-        },
-        subject: `🎓 [New Course Lead] ${selectedItem} - ${name}`,
-        htmlContent: `
+    const subject = `🎓 [New Course Lead] ${selectedItem} - ${name}`;
+    const text = `New Course Enquiry (${timestamp} IST)\n\nStudent: ${name}\nEmail: ${email}\nPhone: ${phone || 'Not provided'}\nCourse: ${selectedItem} (${itemType || 'module'})\n${message ? `\nMessage:\n${message}` : ''}`;
+    const html = `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
                 <div style="background: #09090b; padding: 26px 24px; border-bottom: 3px solid #06b6d4;">
                     <span style="display: inline-block; background: rgba(6, 182, 212, 0.15); border: 1px solid rgba(6, 182, 212, 0.35); color: #06b6d4; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 8px;">
@@ -477,28 +566,19 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
                     </p>
                 </div>
             </div>
-        `
-    };
+        `;
 
-    try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'api-key': brevoApiKey,
-                'Content-Type': 'application/json',
-                'accept': 'application/json'
-            },
-            body: JSON.stringify(payload)
-        });
-        if (response.ok) {
-            console.log(`[EMAIL API] Course lead forwarded to admin: ${adminEmail}`);
-        } else {
-            console.error('[EMAIL API LEAD ERROR]', await response.text());
-        }
-        return true;
-    } catch (err) {
-        console.error('[EMAIL API NETWORK ERROR]', err.message);
-        return true;
-    }
+    await dispatchEmail({
+        toEmail: adminEmail,
+        toName: "Chaudhary & Sons Admin",
+        subject,
+        html,
+        text,
+        replyTo: { email, name },
+        logLabel: 'Course Enquiry'
+    });
+
+    return true;
 };
+
 
