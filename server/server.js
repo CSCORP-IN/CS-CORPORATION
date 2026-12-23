@@ -115,11 +115,11 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '2mb' }));
 
-// Rate Limiters (Brute-Force, Spam & DoS Protection)
+// Rate Limiters (Brute-Force, Spam & DoS Protection — express-rate-limit v8+)
 const globalApiRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 350,
-    standardHeaders: true,
+    limit: 350,
+    standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many requests from this IP. Please slow down and try again shortly.' }
 });
@@ -128,32 +128,32 @@ app.use(['/api', '/khatakit', '/cslocker'], globalApiRateLimiter);
 
 const authRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 25,
-    standardHeaders: true,
+    limit: 25,
+    standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' }
 });
 
 const otpVerifyRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 12,
-    standardHeaders: true,
+    limit: 12,
+    standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many OTP verification attempts. Please wait 15 minutes and request a new OTP.' }
 });
 
 const publicFormRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 15,
-    standardHeaders: true,
+    limit: 15,
+    standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many submissions. Please try again after a few minutes.' }
 });
 
 const thankYouReactLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 60,
-    standardHeaders: true,
+    limit: 60,
+    standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many reactions. Please try again in a few minutes.' }
 });
