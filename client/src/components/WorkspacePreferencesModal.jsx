@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
     Wallet, FolderLock, FileText, BookOpen, GraduationCap, 
     Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck
@@ -79,6 +80,11 @@ const WorkspacePreferencesModal = ({ isOpen, onClose, isFirstTime = false }) => 
             const existing = user?.enabledModules;
             setSelected(Array.isArray(existing) && existing.length > 0 ? existing : []);
             setMessage('');
+            const prevOverflow = document.body.style.overflow;
+            document.body.style.overflow = 'hidden';
+            return () => {
+                document.body.style.overflow = prevOverflow;
+            };
         }
     }, [isOpen, user?.enabledModules]);
 
@@ -120,8 +126,8 @@ const WorkspacePreferencesModal = ({ isOpen, onClose, isFirstTime = false }) => 
 
     const isAllSelected = selected.length === 0;
 
-    return (
-        <div className="wsp-backdrop animate-fade-in" onClick={onClose}>
+    return createPortal(
+        <div className="wsp-backdrop" onClick={onClose}>
             <div className="wsp-card glass-card" onClick={e => e.stopPropagation()}>
                 {/* Header */}
                 <div className="wsp-header">
@@ -202,7 +208,8 @@ const WorkspacePreferencesModal = ({ isOpen, onClose, isFirstTime = false }) => 
                     </button>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 
