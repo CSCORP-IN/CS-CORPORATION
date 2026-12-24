@@ -11,7 +11,7 @@ import {
     verifyTokenString,
     isRequestFromAdmin
 } from '../middleware/auth.js';
-import { findUserById, findUserByEmail } from '../db/userRepository.js';
+import { findUserById, findUserByEmail, listAllUsersSafe } from '../db/userRepository.js';
 import {
     saveStoreMedia,
     findStoreMediaById,
@@ -35,7 +35,8 @@ import {
     sendStoreOrderDecisionEmail,
     sendStorePaymentSubmittedEmail,
     sendStorePaymentDecisionEmail,
-    sendStoreOrderFulfilledEmail
+    sendStoreOrderFulfilledEmail,
+    sendStoreAnnouncementEmail
 } from '../utils/emailService.js';
 
 const router = express.Router();
@@ -58,6 +59,14 @@ const storePaymentRateLimiter = rateLimit({
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { success: false, message: 'Too many payment submission attempts. Please try again shortly.' }
+});
+
+const storeBroadcastRateLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { success: false, message: 'Broadcast email limit reached for this hour. Please try again later.' }
 });
 
 /**
@@ -848,6 +857,134 @@ router.put('/admin/orders/:id/fulfill', requireAdmin, async (req, res) => {
     } catch (err) {
         console.error('Error fulfilling order:', err.message);
         return res.status(500).json({ success: false, message: 'Failed to fulfill order.' });
+    }
+});
+
+// Admin Broadcast / Feature Announcement Email (Test to self, Selected users, OR All active users)
+router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, async (req, res) => {
+    try {
+        const {
+            mode = 'test',
+            recipientEmails = [],
+            subject = '',
+            badgeText = 'NEW FEATURE LAUNCH',
+            headline = '',
+            message = '',
+            highlights = [],
+            ctaLabel = 'Explore ChaudharyStore',
+            ctaUrl = 'https://cscorp.in/store'
+        } = req.body || {};
+
+        if (!['test', 'selected', 'all'].includes(mode)) {
+            return res.status(400).json({ success: false, message: 'Mode must be "test", "selected", or "all".' });
+        }
+
+        const cleanSubject = String(subject || '').trim().slice(0, 180);
+        const cleanHeadline = String(headline || '').trim().slice(0, 200);
+        const cleanMessage = String(message || '').trim().slice(0, 4000);
+        const cleanCtaLabel = String(ctaLabel || 'Explore ChaudharyStore').trim().slice(0, 60);
+        const cleanCtaUrl = String(ctaUrl || 'https://cscorp.in/store').trim();
+
+        if (!cleanSubject || !cleanHeadline || !cleanMessage) {
+            return res.status(400).json({
+                success: false,
+                message: 'Subject, headline, and message body are required.'
+            });
+        }
+        if (cleanCtaUrl && !isSafeHttpUrl(cleanCtaUrl)) {
+            return res.status(400).json({
+                success: false,
+                message: 'CTA link must start with https:// or http://'
+            });
+        }
+
+        let recipients = [];
+        if (mode === 'test') {
+            const adminUser = await findUserByEmail(req.authUser.email);
+            recipients = [{
+                email: req.authUser.email,
+                name: adminUser?.firstName || 'Admin'
+            }];
+        } else {
+            const allUsers = await listAllUsersSafe();
+            const allowedSelection = mode === 'selected'
+                ? new Set(
+                    (Array.isArray(recipientEmails) ? recipientEmails : [])
+                        .map((e) => String(e || '').trim().toLowerCase())
+                        .filter(Boolean)
+                )
+                : null;
+
+            if (mode === 'selected' && allowedSelection.size === 0) {
+                return res.status(400).json({ success: false, message: 'Please select at least one user to send the email.' });
+            }
+
+            const seen = new Set();
+            for (const u of allUsers) {
+                const email = String(u.email || '').trim().toLowerCase();
+                if (!email || seen.has(email)) continue;
+                if (u.status === 'suspended' || u.status === 'inactive') continue;
+                if (allowedSelection && !allowedSelection.has(email)) continue;
+                seen.add(email);
+                recipients.push({
+                    email,
+                    name: u.firstName || u.username || 'Member'
+                });
+            }
+        }
+
+        if (recipients.length === 0) {
+            return res.status(400).json({ success: false, message: 'No eligible active users found to email.' });
+        }
+
+        let sentCount = 0;
+        const failedEmails = [];
+
+        for (let i = 0; i < recipients.length; i++) {
+            const r = recipients[i];
+            try {
+                const result = await sendStoreAnnouncementEmail({
+                    toEmail: r.email,
+                    recipientName: r.name,
+                    subject: mode === 'test' ? `[TEST] ${cleanSubject}` : cleanSubject,
+                    badgeText: String(badgeText || 'NEW FEATURE LAUNCH').trim().slice(0, 60),
+                    headline: cleanHeadline,
+                    message: cleanMessage,
+                    highlights,
+                    ctaLabel: cleanCtaLabel,
+                    ctaUrl: cleanCtaUrl
+                });
+                if (result?.sent) {
+                    sentCount += 1;
+                } else {
+                    failedEmails.push({ email: r.email, error: result?.error || 'Send failed' });
+                }
+            } catch (sendErr) {
+                failedEmails.push({ email: r.email, error: sendErr.message });
+            }
+
+            // Gentle throttle between emails to stay within mail API rate limits
+            if (i < recipients.length - 1) {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+        }
+
+        return res.json({
+            success: sentCount > 0,
+            mode,
+            totalTargeted: recipients.length,
+            sentCount,
+            failedCount: failedEmails.length,
+            failedEmails,
+            message: mode === 'test'
+                ? (sentCount > 0
+                    ? `Test announcement email sent to ${req.authUser.email}! Check your inbox.`
+                    : `Failed to send test email to ${req.authUser.email}.`)
+                : `Announcement sent to ${sentCount} of ${recipients.length} users${failedEmails.length ? ` (${failedEmails.length} failed)` : ''}!`
+        });
+    } catch (err) {
+        console.error('Error broadcasting announcement email:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to broadcast announcement email.' });
     }
 });
 

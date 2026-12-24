@@ -872,5 +872,80 @@ export const sendStoreOrderFulfilledEmail = async (order) => {
     });
 };
 
+/**
+ * Send Branded Feature Announcement / Promotional Email (e.g., ChaudharyStore Launch)
+ */
+export const sendStoreAnnouncementEmail = async ({
+    toEmail,
+    recipientName = 'Member',
+    subject,
+    badgeText = 'NEW FEATURE LAUNCH',
+    headline,
+    message,
+    highlights = [],
+    ctaLabel = 'Explore ChaudharyStore',
+    ctaUrl
+}) => {
+    const frontendUrl = getPrimaryFrontendUrl();
+    const { hostingerMailToken, brevoApiKey } = getEmailConfig();
+    const safeCtaUrl = /^https?:\/\//i.test(String(ctaUrl || '').trim())
+        ? String(ctaUrl).trim()
+        : `${frontendUrl}/store`;
+
+    const safeName = escapeHtml(recipientName || 'Member');
+    const safeMessage = escapeHtml(message || '').replace(/\n/g, '<br/>');
+    const cleanHighlights = Array.isArray(highlights)
+        ? highlights.map((h) => String(h || '').trim()).filter(Boolean).slice(0, 8)
+        : [];
+
+    const highlightsHtml = cleanHighlights.length > 0
+        ? `
+            <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 14px; padding: 16px 18px; margin: 18px 0;">
+                <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #c2410c; margin-bottom: 10px;">
+                    ✨ What&apos;s New on ChaudharyStore
+                </div>
+                <ul style="margin: 0; padding-left: 18px; color: #7c2d12; font-size: 13.5px; line-height: 1.7;">
+                    ${cleanHighlights.map((item) => `<li style="margin-bottom: 4px;">${escapeHtml(item)}</li>`).join('')}
+                </ul>
+            </div>
+        `
+        : '';
+
+    const html = buildStoreEmailShell({
+        badgeText,
+        badgeColor: '#f97316',
+        title: headline,
+        subtitle: 'Chaudhary & Sons (cscorp.in) • Product Update',
+        bodyHtml: `
+            <p style="margin-top: 0;">Hi <strong>${safeName}</strong>,</p>
+            <p style="margin: 0 0 12px 0;">${safeMessage}</p>
+            ${highlightsHtml}
+            <p style="font-size: 12.5px; color: #52525b; margin-top: 18px;">
+                Need help or have a custom requirement? Reply directly or write to <a href="mailto:support@cscorp.in" style="color: #ea580c; font-weight: 700; text-decoration: none;">support@cscorp.in</a>.
+            </p>
+        `,
+        ctaLabel,
+        ctaUrl: safeCtaUrl,
+        footerText: 'Chaudhary & Sons (cscorp.in) • You received this feature update because you have an account on cscorp.in'
+    });
+
+    const text = `Hi ${recipientName || 'Member'},\n\n${headline}\n\n${message}\n\n${cleanHighlights.map((h) => `- ${h}`).join('\n')}\n\n${ctaLabel}: ${safeCtaUrl}\n\nSupport: support@cscorp.in`;
+
+    if (!hostingerMailToken && !brevoApiKey) {
+        console.log(`[ANNOUNCEMENT DEV MOCK] To: ${toEmail} | Subject: ${subject}`);
+        return { sent: true, provider: 'mock' };
+    }
+
+    return await dispatchEmail({
+        toEmail,
+        toName: recipientName || toEmail,
+        subject,
+        html,
+        text,
+        logLabel: 'ChaudharyStore Announcement'
+    });
+};
+
+
 
 

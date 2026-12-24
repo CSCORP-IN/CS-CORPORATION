@@ -5,7 +5,7 @@ import QRCode from 'qrcode';
 import {
     ShoppingBag, Plus, Edit, Trash2, Check, X, QrCode, Upload, Save,
     CheckCircle2, AlertCircle, PackageCheck, ShieldCheck, RefreshCw,
-    ExternalLink, Eye, EyeOff, Clock, Sparkles, Link as LinkIcon
+    ExternalLink, Eye, EyeOff, Clock, Sparkles, Link as LinkIcon, Megaphone, Send
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { getAuthHeaders } from '../utils/authToken';
@@ -81,6 +81,23 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     });
     const [sampleQrDataUrl, setSampleQrDataUrl] = useState('');
     const [savingUpi, setSavingUpi] = useState(false);
+
+    // Feature Announcement Broadcast Email State
+    const [showBroadcastModal, setShowBroadcastModal] = useState(false);
+    const [sendingBroadcast, setSendingBroadcast] = useState(false);
+    const [broadcastUsers, setBroadcastUsers] = useState([]);
+    const [loadingBroadcastUsers, setLoadingBroadcastUsers] = useState(false);
+    const [selectedRecipientEmails, setSelectedRecipientEmails] = useState([]);
+    const [recipientSearch, setRecipientSearch] = useState('');
+    const [broadcastForm, setBroadcastForm] = useState({
+        subject: '🚀 Introducing ChaudharyStore — Digital Services & Subscriptions Now Live!',
+        badgeText: 'NEW FEATURE LAUNCH',
+        headline: 'ChaudharyStore Is Now Live on cscorp.in!',
+        message: 'We are excited to launch ChaudharyStore — your new destination for curated digital services, subscriptions, and technical packages right inside your Chaudhary & Sons account.\n\nBrowse available services, submit an order request in seconds, pay effortlessly via UPI QR once approved, and track every step from your Profile.',
+        highlightsText: 'Explore curated Digital Services & flexible Subscriptions (/month, /hour, /year)\nSimple 4-step workflow: Request Order → Admin Approval → UPI QR Payment → Fulfillment\nTrack live order progress, receipts, and delivery links directly in My Orders',
+        ctaLabel: 'Explore ChaudharyStore',
+        ctaUrl: 'https://cscorp.in/store'
+    });
 
     useEffect(() => {
         if (mode === 'orders') {
@@ -459,6 +476,86 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
         } catch {}
     };
 
+    const openBroadcastModal = async () => {
+        setShowBroadcastModal(true);
+        setRecipientSearch('');
+        setLoadingBroadcastUsers(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/users`, {
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            const activeUsers = (Array.isArray(data) ? data : []).filter(
+                (u) => u.email && u.status !== 'suspended' && u.status !== 'inactive'
+            );
+            setBroadcastUsers(activeUsers);
+            setSelectedRecipientEmails(
+                Array.from(new Set(activeUsers.map((u) => String(u.email).trim().toLowerCase())))
+            );
+        } catch {
+            setBroadcastUsers([]);
+        } finally {
+            setLoadingBroadcastUsers(false);
+        }
+    };
+
+    const toggleRecipientEmail = (email) => {
+        const clean = String(email || '').trim().toLowerCase();
+        setSelectedRecipientEmails((prev) =>
+            prev.includes(clean) ? prev.filter((e) => e !== clean) : [...prev, clean]
+        );
+    };
+
+    const handleSendBroadcast = async (mode) => {
+        if (mode === 'selected') {
+            if (selectedRecipientEmails.length === 0) {
+                alert('Please select at least one user first.');
+                return;
+            }
+            const ok = window.confirm(
+                `Send this ChaudharyStore announcement email to ${selectedRecipientEmails.length} selected user(s)?`
+            );
+            if (!ok) return;
+        }
+        setSendingBroadcast(true);
+        setFeedback({ type: '', message: '' });
+        try {
+            const highlights = broadcastForm.highlightsText
+                .split('\n')
+                .map((line) => line.trim())
+                .filter(Boolean);
+
+            const res = await fetch(`${API_BASE_URL}/api/store/admin/broadcast-email`, {
+                method: 'POST',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                    mode,
+                    recipientEmails: mode === 'selected' ? selectedRecipientEmails : [],
+                    subject: broadcastForm.subject,
+                    badgeText: broadcastForm.badgeText,
+                    headline: broadcastForm.headline,
+                    message: broadcastForm.message,
+                    highlights,
+                    ctaLabel: broadcastForm.ctaLabel,
+                    ctaUrl: broadcastForm.ctaUrl
+                })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                setFeedback({ type: 'success', message: data.message });
+                if (mode === 'selected') {
+                    setShowBroadcastModal(false);
+                }
+            } else {
+                setFeedback({ type: 'error', message: data.message || 'Failed to send announcement email.' });
+            }
+        } catch {
+            setFeedback({ type: 'error', message: 'Network error while sending announcement email.' });
+        } finally {
+            setSendingBroadcast(false);
+        }
+    };
+
     return (
         <div className="adm-store-wrap animate-fade-in">
             {feedback.message && (
@@ -715,10 +812,20 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                 <QrCode size={19} style={{ color: '#ea580c' }} />
                                 <h2>UPI QR Payment Settings</h2>
                             </div>
-                            <Link to="/store" className="adm-btn adm-btn-secondary" style={{ textDecoration: 'none' }}>
-                                <ExternalLink size={14} />
-                                <span>Preview ChaudharyStore</span>
-                            </Link>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    className="adm-btn adm-btn-fulfill"
+                                    onClick={openBroadcastModal}
+                                >
+                                    <Megaphone size={14} />
+                                    <span>Email Announcement to Users</span>
+                                </button>
+                                <Link to="/store" className="adm-btn adm-btn-secondary" style={{ textDecoration: 'none' }}>
+                                    <ExternalLink size={14} />
+                                    <span>Preview ChaudharyStore</span>
+                                </Link>
+                            </div>
                         </div>
 
                         <form onSubmit={handleSaveUpiSettings} className="adm-upi-grid">
@@ -874,6 +981,202 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                         )}
                     </section>
                 </>
+            )}
+
+            {/* Announcement Email Broadcast Modal */}
+            {showBroadcastModal && createPortal(
+                <div className="modal-backdrop-blur animate-fade-in" onClick={() => !sendingBroadcast && setShowBroadcastModal(false)}>
+                    <div className="modal-glass-card glass-card" style={{ maxWidth: 620 }} onClick={(e) => e.stopPropagation()}>
+                        <div className="modal-head">
+                            <h2>
+                                <Megaphone size={20} style={{ display: 'inline', marginRight: 8, color: '#ea580c', verticalAlign: 'text-bottom' }} />
+                                Send ChaudharyStore Announcement Email
+                            </h2>
+                            <button
+                                type="button"
+                                className="modal-close-icon"
+                                onClick={() => !sendingBroadcast && setShowBroadcastModal(false)}
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <p style={{ fontSize: '0.84rem', color: '#52525b', marginTop: -8, marginBottom: 14 }}>
+                            Each user receives an individual personalized email via Hostinger Mail API. Send a <strong>Test Email</strong> to yourself first to preview the design.
+                        </p>
+
+                        <div className="modal-form-grid" style={{ marginBottom: 14 }}>
+                            <div className="modal-field full-width">
+                                <label>Email Subject *</label>
+                                <input
+                                    type="text"
+                                    value={broadcastForm.subject}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, subject: e.target.value })}
+                                    maxLength={180}
+                                />
+                            </div>
+                            <div className="modal-field">
+                                <label>Top Pill Badge</label>
+                                <input
+                                    type="text"
+                                    value={broadcastForm.badgeText}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, badgeText: e.target.value })}
+                                    maxLength={60}
+                                />
+                            </div>
+                            <div className="modal-field">
+                                <label>Headline *</label>
+                                <input
+                                    type="text"
+                                    value={broadcastForm.headline}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, headline: e.target.value })}
+                                    maxLength={200}
+                                />
+                            </div>
+                            <div className="modal-field full-width">
+                                <label>Main Message Body *</label>
+                                <textarea
+                                    rows={4}
+                                    className="adm-modal-textarea"
+                                    value={broadcastForm.message}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, message: e.target.value })}
+                                />
+                            </div>
+                            <div className="modal-field full-width">
+                                <label>Feature Highlights (one bullet per line)</label>
+                                <textarea
+                                    rows={3}
+                                    className="adm-modal-textarea"
+                                    value={broadcastForm.highlightsText}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, highlightsText: e.target.value })}
+                                />
+                            </div>
+                            <div className="modal-field">
+                                <label>Button Text</label>
+                                <input
+                                    type="text"
+                                    value={broadcastForm.ctaLabel}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, ctaLabel: e.target.value })}
+                                />
+                            </div>
+                            <div className="modal-field">
+                                <label>Button URL (https://...)</label>
+                                <input
+                                    type="url"
+                                    value={broadcastForm.ctaUrl}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, ctaUrl: e.target.value })}
+                                />
+                            </div>
+                            <div className="modal-field full-width">
+                                <div className="adm-recipient-head">
+                                    <label>
+                                        Select Recipients ({selectedRecipientEmails.length} of {broadcastUsers.length} selected)
+                                    </label>
+                                    <div style={{ display: 'flex', gap: 6 }}>
+                                        <button
+                                            type="button"
+                                            className="adm-mini-link-btn"
+                                            onClick={() => setSelectedRecipientEmails(
+                                                Array.from(new Set(broadcastUsers.map((u) => String(u.email).trim().toLowerCase())))
+                                            )}
+                                        >
+                                            Select All
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="adm-mini-link-btn"
+                                            onClick={() => setSelectedRecipientEmails([])}
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <input
+                                    type="text"
+                                    value={recipientSearch}
+                                    onChange={(e) => setRecipientSearch(e.target.value)}
+                                    placeholder="Search user by name or email..."
+                                    style={{ marginBottom: 8 }}
+                                />
+
+                                <div className="adm-recipient-list">
+                                    {loadingBroadcastUsers ? (
+                                        <div className="adm-recipient-empty">Loading users...</div>
+                                    ) : broadcastUsers.length === 0 ? (
+                                        <div className="adm-recipient-empty">No active users found.</div>
+                                    ) : (
+                                        broadcastUsers
+                                            .filter((u) => {
+                                                const q = recipientSearch.trim().toLowerCase();
+                                                if (!q) return true;
+                                                const fullName = `${u.firstName || ''} ${u.lastName || ''}`.toLowerCase();
+                                                return fullName.includes(q) || String(u.email || '').toLowerCase().includes(q);
+                                            })
+                                            .map((u) => {
+                                                const cleanEmail = String(u.email).trim().toLowerCase();
+                                                const checked = selectedRecipientEmails.includes(cleanEmail);
+                                                const fullName = `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username || 'Member';
+                                                return (
+                                                    <label
+                                                        key={u._id || u.id || cleanEmail}
+                                                        className={`adm-recipient-item ${checked ? 'is-checked' : ''}`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => toggleRecipientEmail(cleanEmail)}
+                                                        />
+                                                        <div className="adm-recipient-info">
+                                                            <span className="adm-recipient-name">
+                                                                {fullName}
+                                                                {u.role === 'admin' && <span className="adm-recipient-role">ADMIN</span>}
+                                                            </span>
+                                                            <span className="adm-recipient-email">{cleanEmail}</span>
+                                                        </div>
+                                                    </label>
+                                                );
+                                            })
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="modal-actions-foot" style={{ flexWrap: 'wrap' }}>
+                            <button
+                                type="button"
+                                className="btn-secondary"
+                                disabled={sendingBroadcast}
+                                onClick={() => setShowBroadcastModal(false)}
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                className="adm-btn adm-btn-secondary"
+                                disabled={sendingBroadcast}
+                                onClick={() => handleSendBroadcast('test')}
+                            >
+                                <Send size={15} />
+                                <span>{sendingBroadcast ? 'Sending...' : 'Send Test to Me'}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="adm-btn adm-btn-fulfill"
+                                disabled={sendingBroadcast || selectedRecipientEmails.length === 0}
+                                onClick={() => handleSendBroadcast('selected')}
+                            >
+                                <Megaphone size={15} />
+                                <span>
+                                    {sendingBroadcast
+                                        ? 'Sending...'
+                                        : `Send to Selected (${selectedRecipientEmails.length})`}
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                </div>,
+                document.body
             )}
 
             {/* Add / Edit Product Modal */}
