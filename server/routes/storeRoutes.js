@@ -170,6 +170,7 @@ router.post('/orders', requireAuth, async (req, res) => {
             productTitle: product.title,
             productImage: product.imageUrl || '',
             productType: product.productType || 'service',
+            billingCycle: product.billingCycle || null,
             unitPrice: product.price,
             quantity: qty
         });
@@ -398,7 +399,7 @@ router.get('/admin/products', requireAdmin, async (req, res) => {
 
 router.post('/admin/products', requireAdmin, async (req, res) => {
     try {
-        const { title, description, category, productType, deliveryTimeline, price, originalPrice, imageUrl, stockQty, isActive } = req.body || {};
+        const { title, description, category, productType, billingCycle, deliveryTimeline, price, originalPrice, imageUrl, stockQty, isActive } = req.body || {};
         if (!title || !String(title).trim()) {
             return res.status(400).json({ success: false, message: 'Service title is required.' });
         }
@@ -415,6 +416,7 @@ router.post('/admin/products', requireAdmin, async (req, res) => {
             description,
             category: category || 'Digital Services',
             productType: productType || 'service',
+            billingCycle: productType === 'subscription' ? (billingCycle || 'month') : null,
             deliveryTimeline: deliveryTimeline || '24-48 Hours',
             price: numericPrice,
             originalPrice,

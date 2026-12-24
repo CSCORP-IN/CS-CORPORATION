@@ -27,6 +27,11 @@ const STATUS_LABELS = {
     cancelled: 'Cancelled'
 };
 
+const formatBillingSuffix = (item) => {
+    if (item?.productType !== 'subscription' || !item?.billingCycle) return '';
+    return `/${item.billingCycle}`;
+};
+
 const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [feedback, setFeedback] = useState({ type: '', message: '' });
 
@@ -55,6 +60,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
         title: '',
         description: '',
         category: 'Digital Services',
+        productType: 'service',
+        billingCycle: 'month',
         deliveryTimeline: '24-48 Hours',
         price: '',
         originalPrice: '',
@@ -300,6 +307,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 title: prod.title || '',
                 description: prod.description || '',
                 category: prod.category || 'Digital Services',
+                productType: prod.productType || 'service',
+                billingCycle: prod.billingCycle || 'month',
                 deliveryTimeline: prod.deliveryTimeline || '24-48 Hours',
                 price: String(prod.price ?? ''),
                 originalPrice: prod.originalPrice !== null && prod.originalPrice !== undefined ? String(prod.originalPrice) : '',
@@ -313,6 +322,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 title: '',
                 description: '',
                 category: 'Digital Services',
+                productType: 'service',
+                billingCycle: 'month',
                 deliveryTimeline: '24-48 Hours',
                 price: '',
                 originalPrice: '',
@@ -367,7 +378,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                     title: productForm.title.trim(),
                     description: productForm.description.trim(),
                     category: productForm.category.trim() || 'Digital Services',
-                    productType: 'service',
+                    productType: productForm.productType || 'service',
+                    billingCycle: productForm.productType === 'subscription' ? (productForm.billingCycle || 'month') : null,
                     deliveryTimeline: productForm.deliveryTimeline.trim() || '24-48 Hours',
                     price: Number(productForm.price),
                     originalPrice: productForm.originalPrice === '' ? null : Number(productForm.originalPrice),
@@ -498,7 +510,9 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                                         {order.createdAt ? new Date(order.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
                                                     </span>
                                                 </div>
-                                                <h3>{order.productTitle} (×{order.quantity || 1})</h3>
+                                                <h3>
+                                                    {order.productTitle} (×{order.quantity || 1}{formatBillingSuffix(order) ? ` • ${formatBillingSuffix(order)}` : ''})
+                                                </h3>
                                             </div>
                                             <span className={`store-status-pill ${order.status}`}>
                                                 {STATUS_LABELS[order.status] || order.status}
@@ -776,8 +790,13 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                             )}
                                         </div>
                                         <div className="adm-product-body">
-                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                                                <span className="badge-pill cyan">{prod.category}</span>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                    <span className="badge-pill cyan">{prod.category}</span>
+                                                    {prod.productType === 'subscription' && (
+                                                        <span className="badge-pill amber">Subscription</span>
+                                                    )}
+                                                </div>
                                                 <span className={`badge-pill ${prod.isActive ? 'emerald' : 'amber'}`}>
                                                     {prod.isActive ? 'Live' : 'Hidden'}
                                                 </span>
@@ -789,6 +808,11 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                             <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 4 }}>
                                                 <strong style={{ fontSize: '1.15rem', color: '#09090b' }}>
                                                     ₹{Number(prod.price || 0).toLocaleString('en-IN')}
+                                                    {formatBillingSuffix(prod) && (
+                                                        <span style={{ fontSize: '0.8rem', fontWeight: 700, color: '#ea580c', marginLeft: 3 }}>
+                                                            {formatBillingSuffix(prod)}
+                                                        </span>
+                                                    )}
                                                 </strong>
                                                 {prod.originalPrice > prod.price && (
                                                     <span style={{ fontSize: '0.8rem', color: '#71717a', textDecoration: 'line-through' }}>
@@ -851,6 +875,34 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                         placeholder="Digital Services / Consulting / Tools"
                                     />
                                 </div>
+                                <div className="modal-field">
+                                    <label>Service Type *</label>
+                                    <select
+                                        value={productForm.productType}
+                                        onChange={(e) => setProductForm({
+                                            ...productForm,
+                                            productType: e.target.value,
+                                            billingCycle: e.target.value === 'subscription' ? (productForm.billingCycle || 'month') : 'month'
+                                        })}
+                                    >
+                                        <option value="service">One-Time Service</option>
+                                        <option value="subscription">Subscription (Recurring)</option>
+                                        <option value="digital">Digital Product / Download</option>
+                                    </select>
+                                </div>
+                                {productForm.productType === 'subscription' && (
+                                    <div className="modal-field">
+                                        <label>Subscription Duration *</label>
+                                        <select
+                                            value={productForm.billingCycle}
+                                            onChange={(e) => setProductForm({ ...productForm, billingCycle: e.target.value })}
+                                        >
+                                            <option value="month">Per Month (/month)</option>
+                                            <option value="hour">Per Hour (/hour)</option>
+                                            <option value="year">Per Year (/year)</option>
+                                        </select>
+                                    </div>
+                                )}
                                 <div className="modal-field">
                                     <label>Delivery Timeline</label>
                                     <input

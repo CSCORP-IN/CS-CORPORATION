@@ -18,6 +18,18 @@ const resolveMediaUrl = (url) => {
     return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
+const formatBillingSuffix = (item) => {
+    if (item?.productType !== 'subscription' || !item?.billingCycle) return '';
+    return `/${item.billingCycle}`;
+};
+
+const getQuantityLabel = (item) => {
+    if (item?.productType !== 'subscription') return 'Quantity / Units';
+    if (item.billingCycle === 'hour') return 'Hours';
+    if (item.billingCycle === 'year') return 'Years';
+    return 'Months';
+};
+
 const Store = () => {
     const { isAuthenticated, user } = useAuth();
     const navigate = useNavigate();
@@ -388,7 +400,12 @@ const Store = () => {
                                                     </div>
                                                 )}
                                                 <div className="store-product-badges">
-                                                    <span className="store-cat-badge">{product.category || 'Digital Service'}</span>
+                                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                        <span className="store-cat-badge">{product.category || 'Digital Service'}</span>
+                                                        {product.productType === 'subscription' && (
+                                                            <span className="store-sub-badge">Subscription</span>
+                                                        )}
+                                                    </div>
                                                     {discountPct > 0 && (
                                                         <span className="store-discount-badge">{discountPct}% OFF</span>
                                                     )}
@@ -425,10 +442,13 @@ const Store = () => {
                                                     <div className="store-price-block">
                                                         <span className="store-price-current">
                                                             ₹{Number(product.price || 0).toLocaleString('en-IN')}
+                                                            {formatBillingSuffix(product) && (
+                                                                <span className="store-price-cycle">{formatBillingSuffix(product)}</span>
+                                                            )}
                                                         </span>
                                                         {hasDiscount && (
                                                             <span className="store-price-mrp">
-                                                                ₹{Number(product.originalPrice).toLocaleString('en-IN')}
+                                                                ₹{Number(product.originalPrice).toLocaleString('en-IN')}{formatBillingSuffix(product)}
                                                             </span>
                                                         )}
                                                     </div>
@@ -528,7 +548,12 @@ const Store = () => {
                                 <X size={18} />
                             </button>
                             <div className="store-product-badges" style={{ right: 56 }}>
-                                <span className="store-cat-badge">{detailProduct.category || 'Digital Service'}</span>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    <span className="store-cat-badge">{detailProduct.category || 'Digital Service'}</span>
+                                    {detailProduct.productType === 'subscription' && (
+                                        <span className="store-sub-badge">Subscription</span>
+                                    )}
+                                </div>
                                 {detailProduct.originalPrice > detailProduct.price && (
                                     <span className="store-discount-badge">
                                         {Math.round(((detailProduct.originalPrice - detailProduct.price) / detailProduct.originalPrice) * 100)}% OFF
@@ -559,10 +584,15 @@ const Store = () => {
                                 <div className="store-price-block">
                                     <span className="store-price-current" style={{ fontSize: '1.5rem' }}>
                                         ₹{Number(detailProduct.price || 0).toLocaleString('en-IN')}
+                                        {formatBillingSuffix(detailProduct) && (
+                                            <span className="store-price-cycle" style={{ fontSize: '0.9rem' }}>
+                                                {formatBillingSuffix(detailProduct)}
+                                            </span>
+                                        )}
                                     </span>
                                     {detailProduct.originalPrice > detailProduct.price && (
                                         <span className="store-price-mrp">
-                                            MRP ₹{Number(detailProduct.originalPrice).toLocaleString('en-IN')}
+                                            MRP ₹{Number(detailProduct.originalPrice).toLocaleString('en-IN')}{formatBillingSuffix(detailProduct)}
                                         </span>
                                     )}
                                 </div>
@@ -623,7 +653,7 @@ const Store = () => {
                             <div>
                                 <div style={{ fontWeight: 800, fontSize: '0.98rem' }}>{requestingProduct.title}</div>
                                 <div style={{ fontSize: '0.8rem', color: '#52525b' }}>
-                                    ₹{Number(requestingProduct.price || 0).toLocaleString('en-IN')} / unit • {requestingProduct.deliveryTimeline || '24-48 Hours'}
+                                    ₹{Number(requestingProduct.price || 0).toLocaleString('en-IN')}{formatBillingSuffix(requestingProduct) || ' / unit'} • {requestingProduct.deliveryTimeline || '24-48 Hours'}
                                 </div>
                             </div>
                             <div style={{ fontWeight: 900, fontSize: '1.2rem', color: '#ea580c' }}>
@@ -633,7 +663,7 @@ const Store = () => {
 
                         <form onSubmit={handleSubmitOrderRequest} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div className="req-qty-row">
-                                <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>Quantity / Units</span>
+                                <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>{getQuantityLabel(requestingProduct)}</span>
                                 <div className="req-qty-controls">
                                     <button
                                         type="button"

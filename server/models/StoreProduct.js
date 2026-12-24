@@ -24,8 +24,13 @@ const storeProductSchema = new mongoose.Schema({
     },
     productType: {
         type: String,
-        enum: ['service', 'digital', 'physical'],
+        enum: ['service', 'subscription', 'digital', 'physical'],
         default: 'service'
+    },
+    billingCycle: {
+        type: String,
+        enum: ['month', 'hour', 'year', null],
+        default: null
     },
     deliveryTimeline: {
         type: String,

@@ -281,7 +281,8 @@ const SCHEMA_STATEMENTS = [
         slug VARCHAR(255) NOT NULL,
         description TEXT NOT NULL,
         category VARCHAR(100) NOT NULL DEFAULT 'Digital Services',
-        product_type ENUM('service', 'digital', 'physical') NOT NULL DEFAULT 'service',
+        product_type ENUM('service', 'subscription', 'digital', 'physical') NOT NULL DEFAULT 'service',
+        billing_cycle VARCHAR(32) NULL,
         delivery_timeline VARCHAR(100) NOT NULL DEFAULT '24-48 Hours',
         price DOUBLE NOT NULL DEFAULT 0,
         original_price DOUBLE NULL,
@@ -309,6 +310,7 @@ const SCHEMA_STATEMENTS = [
         product_title VARCHAR(255) NOT NULL,
         product_image TEXT NULL,
         product_type VARCHAR(32) NOT NULL DEFAULT 'service',
+        billing_cycle VARCHAR(32) NULL,
         unit_price DOUBLE NOT NULL DEFAULT 0,
         quantity INT NOT NULL DEFAULT 1,
         total_amount DOUBLE NOT NULL DEFAULT 0,
@@ -375,6 +377,19 @@ export const initMySQL = async () => {
                 const [tvCols] = await conn.query("SHOW COLUMNS FROM users LIKE 'token_version'");
                 if (!Array.isArray(tvCols) || tvCols.length === 0) {
                     await conn.query('ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 1 AFTER is_verified');
+                }
+                // Ensure store_products supports 'subscription' type & billing_cycle on pre-existing tables
+                const [spTypeCols] = await conn.query("SHOW COLUMNS FROM store_products LIKE 'product_type'");
+                if (Array.isArray(spTypeCols) && spTypeCols[0] && !String(spTypeCols[0].Type || '').includes('subscription')) {
+                    await conn.query("ALTER TABLE store_products MODIFY COLUMN product_type ENUM('service', 'subscription', 'digital', 'physical') NOT NULL DEFAULT 'service'");
+                }
+                const [spBillingCols] = await conn.query("SHOW COLUMNS FROM store_products LIKE 'billing_cycle'");
+                if (!Array.isArray(spBillingCols) || spBillingCols.length === 0) {
+                    await conn.query('ALTER TABLE store_products ADD COLUMN billing_cycle VARCHAR(32) NULL AFTER product_type');
+                }
+                const [soBillingCols] = await conn.query("SHOW COLUMNS FROM store_orders LIKE 'billing_cycle'");
+                if (!Array.isArray(soBillingCols) || soBillingCols.length === 0) {
+                    await conn.query('ALTER TABLE store_orders ADD COLUMN billing_cycle VARCHAR(32) NULL AFTER product_type');
                 }
             } finally {
                 conn.release();

@@ -50,6 +50,10 @@ const storeOrderSchema = new mongoose.Schema({
         type: String,
         default: 'service'
     },
+    billingCycle: {
+        type: String,
+        default: null
+    },
     unitPrice: {
         type: Number,
         required: true,

@@ -143,6 +143,15 @@ export const saveStoreUpiSettings = async (data) => {
 // ==========================================================
 // STORE PRODUCTS (MySQL primary, MongoDB fallback)
 // ==========================================================
+const VALID_PRODUCT_TYPES = new Set(['service', 'subscription', 'digital', 'physical']);
+const VALID_BILLING_CYCLES = new Set(['month', 'hour', 'year']);
+
+const normalizeBillingCycle = (productType, billingCycle) => {
+    if (productType !== 'subscription') return null;
+    const clean = String(billingCycle || '').trim().toLowerCase();
+    return VALID_BILLING_CYCLES.has(clean) ? clean : 'month';
+};
+
 const mapProductRow = (row) => {
     if (!row) return null;
     return {
@@ -153,6 +162,7 @@ const mapProductRow = (row) => {
         description: row.description,
         category: row.category || 'Digital Services',
         productType: row.product_type || 'service',
+        billingCycle: row.billing_cycle || null,
         deliveryTimeline: row.delivery_timeline || '24-48 Hours',
         price: Number(row.price) || 0,
         originalPrice: row.original_price !== null && row.original_price !== undefined ? Number(row.original_price) : null,
@@ -176,6 +186,7 @@ const mapProductDoc = (doc) => {
         description: obj.description,
         category: obj.category || 'Digital Services',
         productType: obj.productType || 'service',
+        billingCycle: obj.billingCycle || null,
         deliveryTimeline: obj.deliveryTimeline || '24-48 Hours',
         price: Number(obj.price) || 0,
         originalPrice: obj.originalPrice !== null && obj.originalPrice !== undefined ? Number(obj.originalPrice) : null,
@@ -224,7 +235,8 @@ export const createStoreProduct = async (data) => {
     const slug = data.slug ? String(data.slug).trim() : buildSlug(title);
     const description = String(data.description || '').trim();
     const category = String(data.category || 'Digital Services').trim() || 'Digital Services';
-    const productType = ['service', 'digital', 'physical'].includes(data.productType) ? data.productType : 'service';
+    const productType = VALID_PRODUCT_TYPES.has(data.productType) ? data.productType : 'service';
+    const billingCycle = normalizeBillingCycle(productType, data.billingCycle);
     const deliveryTimeline = String(data.deliveryTimeline || '24-48 Hours').trim() || '24-48 Hours';
     const price = Math.max(0, Number(data.price) || 0);
     const originalPrice = (data.originalPrice !== undefined && data.originalPrice !== null && data.originalPrice !== '')
@@ -242,11 +254,11 @@ export const createStoreProduct = async (data) => {
         const now = toMysqlDateTime(new Date());
         await getPool().execute(
             `INSERT INTO store_products (
-                id, title, slug, description, category, product_type, delivery_timeline,
+                id, title, slug, description, category, product_type, billing_cycle, delivery_timeline,
                 price, original_price, image_url, stock_qty, is_active, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                id, title, slug, description, category, productType, deliveryTimeline,
+                id, title, slug, description, category, productType, billingCycle, deliveryTimeline,
                 price, originalPrice, imageUrl || null, Number.isNaN(stockQty) ? -1 : stockQty,
                 isActive ? 1 : 0, createdBy || null, now, now
             ]
@@ -260,6 +272,7 @@ export const createStoreProduct = async (data) => {
         description,
         category,
         productType,
+        billingCycle,
         deliveryTimeline,
         price,
         originalPrice,
@@ -282,9 +295,15 @@ export const updateStoreProductById = async (id, data) => {
         if (data.title !== undefined) { sets.push('title = ?'); params.push(String(data.title).trim()); }
         if (data.description !== undefined) { sets.push('description = ?'); params.push(String(data.description).trim()); }
         if (data.category !== undefined) { sets.push('category = ?'); params.push(String(data.category).trim() || 'Digital Services'); }
-        if (data.productType !== undefined && ['service', 'digital', 'physical'].includes(data.productType)) {
+        if (data.productType !== undefined && VALID_PRODUCT_TYPES.has(data.productType)) {
             sets.push('product_type = ?');
             params.push(data.productType);
+            sets.push('billing_cycle = ?');
+            params.push(normalizeBillingCycle(data.productType, data.billingCycle));
+        } else if (data.billingCycle !== undefined) {
+            const cleanCycle = String(data.billingCycle || '').trim().toLowerCase();
+            sets.push('billing_cycle = ?');
+            params.push(VALID_BILLING_CYCLES.has(cleanCycle) ? cleanCycle : null);
         }
         if (data.deliveryTimeline !== undefined) {
             sets.push('delivery_timeline = ?');
@@ -316,8 +335,12 @@ export const updateStoreProductById = async (id, data) => {
     if (data.title !== undefined) updates.title = String(data.title).trim();
     if (data.description !== undefined) updates.description = String(data.description).trim();
     if (data.category !== undefined) updates.category = String(data.category).trim() || 'Digital Services';
-    if (data.productType !== undefined && ['service', 'digital', 'physical'].includes(data.productType)) {
+    if (data.productType !== undefined && VALID_PRODUCT_TYPES.has(data.productType)) {
         updates.productType = data.productType;
+        updates.billingCycle = normalizeBillingCycle(data.productType, data.billingCycle);
+    } else if (data.billingCycle !== undefined) {
+        const cleanCycle = String(data.billingCycle || '').trim().toLowerCase();
+        updates.billingCycle = VALID_BILLING_CYCLES.has(cleanCycle) ? cleanCycle : null;
     }
     if (data.deliveryTimeline !== undefined) updates.deliveryTimeline = String(data.deliveryTimeline).trim() || '24-48 Hours';
     if (data.price !== undefined) updates.price = Math.max(0, Number(data.price) || 0);
@@ -373,6 +396,7 @@ const mapOrderRow = (row) => {
         productTitle: row.product_title,
         productImage: row.product_image || '',
         productType: row.product_type || 'service',
+        billingCycle: row.billing_cycle || null,
         unitPrice: Number(row.unit_price) || 0,
         quantity: Number(row.quantity) || 1,
         totalAmount: Number(row.total_amount) || 0,
@@ -408,6 +432,7 @@ const mapOrderDoc = (doc) => {
         productTitle: obj.productTitle || '',
         productImage: obj.productImage || '',
         productType: obj.productType || 'service',
+        billingCycle: obj.billingCycle || null,
         unitPrice: Number(obj.unitPrice) || 0,
         quantity: Number(obj.quantity) || 1,
         totalAmount: Number(obj.totalAmount) || 0,
@@ -438,6 +463,7 @@ export const createStoreOrder = async (data) => {
     const productTitle = String(data.productTitle || '').trim();
     const productImage = String(data.productImage || '').trim();
     const productType = String(data.productType || 'service').trim();
+    const billingCycle = normalizeBillingCycle(productType, data.billingCycle);
     const unitPrice = Math.max(0, Number(data.unitPrice) || 0);
     const quantity = Math.max(1, Math.min(100, Math.floor(Number(data.quantity) || 1)));
     const totalAmount = Number((unitPrice * quantity).toFixed(2));
@@ -448,12 +474,12 @@ export const createStoreOrder = async (data) => {
         await getPool().execute(
             `INSERT INTO store_orders (
                 id, order_number, user_id, user_email, user_name, user_phone, customer_note,
-                product_id, product_title, product_image, product_type,
+                product_id, product_title, product_image, product_type, billing_cycle,
                 unit_price, quantity, total_amount, status, payment_status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'unpaid', ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'requested', 'unpaid', ?, ?)`,
             [
                 id, orderNumber, userId, userEmail, userName, userPhone, customerNote || null,
-                productId, productTitle, productImage || null, productType,
+                productId, productTitle, productImage || null, productType, billingCycle,
                 unitPrice, quantity, totalAmount, now, now
             ]
         );
@@ -471,6 +497,7 @@ export const createStoreOrder = async (data) => {
         productTitle,
         productImage,
         productType,
+        billingCycle,
         unitPrice,
         quantity,
         totalAmount,

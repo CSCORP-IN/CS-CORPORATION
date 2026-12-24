@@ -83,7 +83,9 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
                     <div className="store-order-price-row">
                         <span className="store-order-total">₹{Number(order.totalAmount || 0).toLocaleString('en-IN')}</span>
                         <span className="store-order-qty-chip">
-                            Qty: {order.quantity || 1} × ₹{Number(order.unitPrice || 0).toLocaleString('en-IN')}
+                            {order.productType === 'subscription' && order.billingCycle
+                                ? `${order.quantity || 1} × ₹${Number(order.unitPrice || 0).toLocaleString('en-IN')}/${order.billingCycle}`
+                                : `Qty: ${order.quantity || 1} × ₹${Number(order.unitPrice || 0).toLocaleString('en-IN')}`}
                         </span>
                     </div>
                 </div>
