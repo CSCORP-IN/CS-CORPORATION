@@ -1,12 +1,11 @@
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
-import crypto from 'crypto';
-import { existsSync, mkdirSync } from 'fs';
-import { fileURLToPath } from 'url';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { findUserById, findUserByEmail } from '../db/userRepository.js';
 import {
+    saveStoreMedia,
+    findStoreMediaById,
     getStoreUpiSettings,
     saveStoreUpiSettings,
     listStoreProducts,
@@ -30,27 +29,13 @@ import {
 
 const router = express.Router();
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const IMAGES_DIR = path.resolve(__dirname, '..', 'uploads', 'images');
-
-if (!existsSync(IMAGES_DIR)) {
-    mkdirSync(IMAGES_DIR, { recursive: true });
-}
-
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
+// Use memory storage and persist product cover & payment proof images in MongoDB
+// so uploaded media survives every git redeploy without bloating MySQL.
 const storeImageUpload = multer({
-    storage: multer.diskStorage({
-        destination: (req, file, cb) => cb(null, IMAGES_DIR),
-        filename: (req, file, cb) => {
-            const ext = path.extname(file.originalname || '').toLowerCase();
-            const safeExt = ALLOWED_IMAGE_EXTS.has(ext) ? ext : '.png';
-            const uniqueName = `store-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`;
-            cb(null, uniqueName);
-        }
-    }),
+    storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024, files: 1 },
     fileFilter: (req, file, cb) => {
         const ext = path.extname(file.originalname || '').toLowerCase();
@@ -59,6 +44,23 @@ const storeImageUpload = multer({
             return cb(new Error('Only JPG, PNG, WEBP, and GIF images are allowed (max 5 MB).'));
         }
         return cb(null, true);
+    }
+});
+
+// Serve persistent store images stored in DB
+router.get('/media/:id', async (req, res) => {
+    try {
+        const media = await findStoreMediaById(req.params.id);
+        if (!media || !media.data) {
+            return res.status(404).json({ success: false, message: 'Image not found.' });
+        }
+        res.setHeader('Content-Type', media.mimeType || 'image/png');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        return res.send(media.data);
+    } catch (err) {
+        console.error('Error serving store media:', err.message);
+        return res.status(500).json({ success: false, message: 'Error loading image.' });
     }
 });
 
@@ -235,10 +237,10 @@ router.get('/orders/:id/payment-qr', requireAuth, async (req, res) => {
         }
 
         const settings = await getStoreUpiSettings();
-        if (!settings.upiId && !settings.customQrUrl) {
+        if (!settings.upiId) {
             return res.status(503).json({
                 success: false,
-                message: 'Store UPI QR is not configured yet. Please contact the administrator.'
+                message: 'Store UPI ID is not configured yet. Please contact the administrator.'
             });
         }
 
@@ -258,7 +260,6 @@ router.get('/orders/:id/payment-qr', requireAuth, async (req, res) => {
                 amount: order.totalAmount,
                 upiId: settings.upiId,
                 payeeName: settings.payeeName,
-                customQrUrl: settings.customQrUrl,
                 paymentInstructions: settings.paymentInstructions,
                 upiUri
             }
@@ -292,8 +293,13 @@ router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload
         }
 
         let proofUrl = String(req.body?.paymentProofUrl || '').trim();
-        if (req.file) {
-            proofUrl = `/uploads/images/${req.file.filename}`;
+        if (req.file && req.file.buffer) {
+            const savedMedia = await saveStoreMedia({
+                buffer: req.file.buffer,
+                mimeType: req.file.mimetype,
+                originalName: req.file.originalname
+            });
+            proofUrl = `/api/store/media/${savedMedia.id}`;
         }
 
         const updated = await updateStoreOrderById(order.id, {
@@ -323,17 +329,27 @@ router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload
 // ADMIN STORE SETTINGS, PRODUCTS & ORDER MANAGEMENT
 // ==========================================================
 router.post('/admin/upload-image', requireAdmin, (req, res) => {
-    storeImageUpload.single('image')(req, res, (err) => {
+    storeImageUpload.single('image')(req, res, async (err) => {
         if (err) {
             return res.status(400).json({ success: false, message: err.message || 'Image upload failed' });
         }
-        if (!req.file) {
+        if (!req.file || !req.file.buffer) {
             return res.status(400).json({ success: false, message: 'No image file provided.' });
         }
-        return res.json({
-            success: true,
-            imageUrl: `/uploads/images/${req.file.filename}`
-        });
+        try {
+            const savedMedia = await saveStoreMedia({
+                buffer: req.file.buffer,
+                mimeType: req.file.mimetype,
+                originalName: req.file.originalname
+            });
+            return res.json({
+                success: true,
+                imageUrl: `/api/store/media/${savedMedia.id}`
+            });
+        } catch (saveErr) {
+            console.error('Error saving store media:', saveErr.message);
+            return res.status(500).json({ success: false, message: 'Failed to store uploaded image.' });
+        }
     });
 });
 
@@ -347,22 +363,16 @@ router.get('/admin/settings', requireAdmin, async (req, res) => {
     }
 });
 
-router.put('/admin/settings', requireAdmin, handleOptionalImageUpload('qrImage'), async (req, res) => {
+router.put('/admin/settings', requireAdmin, async (req, res) => {
     try {
         const existing = await getStoreUpiSettings();
-        let customQrUrl = req.body?.customQrUrl !== undefined ? String(req.body.customQrUrl).trim() : existing.customQrUrl;
-        if (req.file) {
-            customQrUrl = `/uploads/images/${req.file.filename}`;
-        }
-
         const settings = await saveStoreUpiSettings({
             upiId: req.body?.upiId !== undefined ? req.body.upiId : existing.upiId,
             payeeName: req.body?.payeeName !== undefined ? req.body.payeeName : existing.payeeName,
-            customQrUrl,
             paymentInstructions: req.body?.paymentInstructions !== undefined ? req.body.paymentInstructions : existing.paymentInstructions
         });
 
-        return res.json({ success: true, message: 'UPI QR payment settings saved!', settings });
+        return res.json({ success: true, message: 'UPI payment settings saved! QR will be generated at runtime for each order.', settings });
     } catch (err) {
         console.error('Error saving store UPI settings:', err.message);
         return res.status(500).json({ success: false, message: 'Failed to save UPI settings.' });

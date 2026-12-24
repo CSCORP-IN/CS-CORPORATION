@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import StoreSettings from '../models/StoreSettings.js';
 import StoreProduct from '../models/StoreProduct.js';
 import StoreOrder from '../models/StoreOrder.js';
+import StoreMedia from '../models/StoreMedia.js';
 import {
     getPool,
     isMySQLConnected,
@@ -28,12 +29,44 @@ export const generateOrderNumber = () => {
 };
 
 // ==========================================================
-// STORE UPI SETTINGS (MySQL primary, MongoDB fallback)
+// STORE MEDIA (Persistent Binary Images in MongoDB ONLY)
+// ==========================================================
+export const saveStoreMedia = async ({ buffer, mimeType, originalName = '' }) => {
+    if (mongoose.connection.readyState !== 1) {
+        throw new Error('MongoDB is not connected. Cannot store cover/proof image right now.');
+    }
+    const cleanMime = String(mimeType || 'image/png').trim().slice(0, 100);
+    const cleanName = String(originalName || '').trim().slice(0, 255);
+
+    const doc = await StoreMedia.create({
+        mimeType: cleanMime,
+        originalName: cleanName,
+        data: buffer
+    });
+    return { id: doc._id.toString(), mimeType: cleanMime, originalName: cleanName };
+};
+
+export const findStoreMediaById = async (id) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || mongoose.connection.readyState !== 1) return null;
+    if (!mongoose.Types.ObjectId.isValid(cleanId)) return null;
+
+    const doc = await StoreMedia.findById(cleanId);
+    if (!doc) return null;
+    return {
+        id: doc._id.toString(),
+        mimeType: doc.mimeType,
+        originalName: doc.originalName,
+        data: doc.data
+    };
+};
+
+// ==========================================================
+// STORE UPI SETTINGS (Stores UPI ID only — QR generated at runtime)
 // ==========================================================
 const DEFAULT_UPI_SETTINGS = {
     upiId: '',
     payeeName: 'Chaudhary & Sons',
-    customQrUrl: '',
     paymentInstructions: 'Scan the UPI QR code using GPay, PhonePe, Paytm, or BHIM. After completing the payment, submit your 12-digit UTR / Reference Number below for instant verification.',
     updatedAt: null
 };
@@ -43,7 +76,6 @@ const mapSettingsRow = (row) => {
     return {
         upiId: row.upi_id || '',
         payeeName: row.payee_name || 'Chaudhary & Sons',
-        customQrUrl: row.custom_qr_url || '',
         paymentInstructions: row.payment_instructions || DEFAULT_UPI_SETTINGS.paymentInstructions,
         updatedAt: row.updated_at ? new Date(row.updated_at) : null
     };
@@ -63,7 +95,6 @@ export const getStoreUpiSettings = async () => {
     return {
         upiId: doc.upiId || '',
         payeeName: doc.payeeName || 'Chaudhary & Sons',
-        customQrUrl: doc.customQrUrl || '',
         paymentInstructions: doc.paymentInstructions || DEFAULT_UPI_SETTINGS.paymentInstructions,
         updatedAt: doc.updatedAt || null
     };
@@ -72,22 +103,20 @@ export const getStoreUpiSettings = async () => {
 export const saveStoreUpiSettings = async (data) => {
     const upiId = String(data.upiId ?? '').trim();
     const payeeName = String(data.payeeName ?? 'Chaudhary & Sons').trim() || 'Chaudhary & Sons';
-    const customQrUrl = String(data.customQrUrl ?? '').trim();
     const paymentInstructions = String(data.paymentInstructions ?? '').trim();
 
     if (isMySQLConnected()) {
         const now = toMysqlDateTime(new Date());
         await getPool().execute(
             `INSERT INTO store_settings (
-                setting_key, upi_id, payee_name, custom_qr_url, payment_instructions, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
+                setting_key, upi_id, payee_name, payment_instructions, updated_at
+            ) VALUES (?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE
                 upi_id = VALUES(upi_id),
                 payee_name = VALUES(payee_name),
-                custom_qr_url = VALUES(custom_qr_url),
                 payment_instructions = VALUES(payment_instructions),
                 updated_at = VALUES(updated_at)`,
-            [UPI_SETTING_KEY, upiId, payeeName, customQrUrl || null, paymentInstructions || null, now]
+            [UPI_SETTING_KEY, upiId, payeeName, paymentInstructions || null, now]
         );
         return await getStoreUpiSettings();
     }
@@ -98,7 +127,6 @@ export const saveStoreUpiSettings = async (data) => {
             settingKey: UPI_SETTING_KEY,
             upiId,
             payeeName,
-            customQrUrl,
             paymentInstructions
         },
         { new: true, upsert: true, setDefaultsOnInsert: true }
@@ -107,7 +135,6 @@ export const saveStoreUpiSettings = async (data) => {
     return {
         upiId: updated.upiId || '',
         payeeName: updated.payeeName || 'Chaudhary & Sons',
-        customQrUrl: updated.customQrUrl || '',
         paymentInstructions: updated.paymentInstructions || DEFAULT_UPI_SETTINGS.paymentInstructions,
         updatedAt: updated.updatedAt || new Date()
     };

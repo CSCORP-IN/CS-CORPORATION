@@ -271,7 +271,6 @@ const SCHEMA_STATEMENTS = [
         setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
         upi_id VARCHAR(150) NOT NULL DEFAULT '',
         payee_name VARCHAR(150) NOT NULL DEFAULT 'Chaudhary & Sons',
-        custom_qr_url TEXT NULL,
         payment_instructions TEXT NULL,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,

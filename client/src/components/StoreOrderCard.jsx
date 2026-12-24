@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
     Clock, CheckCircle2, XCircle, QrCode, ShieldCheck, PackageCheck,
     ExternalLink, AlertCircle, ShoppingBag, Ban
@@ -23,6 +23,7 @@ const STATUS_META = {
 };
 
 const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
+    const [imgFailed, setImgFailed] = useState(false);
     const status = order.status || 'requested';
     const meta = STATUS_META[status] || STATUS_META.requested;
     const StatusIcon = meta.icon;
@@ -67,8 +68,12 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
             {/* Row 2: Product Thumbnail + Full-Width Title & Price */}
             <div className="store-order-product-info">
                 <div className="store-order-thumb">
-                    {order.productImage ? (
-                        <img src={resolveMediaUrl(order.productImage)} alt={order.productTitle} />
+                    {order.productImage && !imgFailed ? (
+                        <img
+                            src={resolveMediaUrl(order.productImage)}
+                            alt={order.productTitle}
+                            onError={() => setImgFailed(true)}
+                        />
                     ) : (
                         <ShoppingBag size={24} />
                     )}

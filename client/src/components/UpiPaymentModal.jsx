@@ -2,23 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import {
-    X, Copy, Check, QrCode, Smartphone, Upload, ShieldCheck, AlertCircle, Sparkles
+    X, Copy, Check, Smartphone, Upload, ShieldCheck, AlertCircle, Sparkles
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { getAuthHeaders } from '../utils/authToken';
 import './StoreShared.css';
 
-const resolveMediaUrl = (url) => {
-    if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
-    return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
-};
-
 const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
     const [loading, setLoading] = useState(true);
     const [paymentInfo, setPaymentInfo] = useState(null);
     const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState('');
-    const [qrViewMode, setQrViewMode] = useState('dynamic'); // 'dynamic' | 'custom'
     const [copied, setCopied] = useState(false);
 
     const [utr, setUtr] = useState('');
@@ -59,9 +52,6 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
                         color: { dark: '#09090b', light: '#ffffff' }
                     });
                     setDynamicQrDataUrl(dataUrl);
-                    setQrViewMode('dynamic');
-                } else if (data.payment.customQrUrl) {
-                    setQrViewMode('custom');
                 }
             } catch (err) {
                 setError('Network error while loading UPI QR details.');
@@ -144,11 +134,6 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
         }
     };
 
-    const hasBothQrs = Boolean(dynamicQrDataUrl && paymentInfo?.customQrUrl);
-    const activeQrSrc = qrViewMode === 'custom' && paymentInfo?.customQrUrl
-        ? resolveMediaUrl(paymentInfo.customQrUrl)
-        : (dynamicQrDataUrl || resolveMediaUrl(paymentInfo?.customQrUrl));
-
     return createPortal(
         <div className="upi-modal-backdrop animate-fade-in" onClick={onClose}>
             <div className="upi-modal-card" onClick={(e) => e.stopPropagation()}>
@@ -188,30 +173,10 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
                     </div>
                 ) : paymentInfo ? (
                     <>
-                        {hasBothQrs && (
-                            <div className="upi-qr-mode-toggle">
-                                <button
-                                    type="button"
-                                    className={`upi-qr-mode-btn ${qrViewMode === 'dynamic' ? 'active' : ''}`}
-                                    onClick={() => setQrViewMode('dynamic')}
-                                >
-                                    <QrCode size={14} style={{ display: 'inline', marginRight: 5 }} />
-                                    Auto Exact-Amount QR
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`upi-qr-mode-btn ${qrViewMode === 'custom' ? 'active' : ''}`}
-                                    onClick={() => setQrViewMode('custom')}
-                                >
-                                    Merchant Static QR
-                                </button>
-                            </div>
-                        )}
-
                         <div className="upi-qr-stage">
-                            {activeQrSrc && (
+                            {dynamicQrDataUrl && (
                                 <div className="upi-qr-image-box">
-                                    <img src={activeQrSrc} alt="UPI Payment QR Code" />
+                                    <img src={dynamicQrDataUrl} alt="UPI Payment QR Code" />
                                 </div>
                             )}
 

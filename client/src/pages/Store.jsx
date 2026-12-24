@@ -44,6 +44,7 @@ const Store = () => {
     // UPI QR Payment Modal State
     const [payingOrder, setPayingOrder] = useState(null);
     const [cancellingId, setCancellingId] = useState(null);
+    const [brokenImgs, setBrokenImgs] = useState({});
 
     const [feedback, setFeedback] = useState({ type: '', message: '' });
 
@@ -365,8 +366,12 @@ const Store = () => {
                                     return (
                                         <article key={product.id || product._id} className="store-product-card">
                                             <div className="store-product-media">
-                                                {product.imageUrl ? (
-                                                    <img src={resolveMediaUrl(product.imageUrl)} alt={product.title} />
+                                                {product.imageUrl && !brokenImgs[product.id || product._id] ? (
+                                                    <img
+                                                        src={resolveMediaUrl(product.imageUrl)}
+                                                        alt={product.title}
+                                                        onError={() => setBrokenImgs((prev) => ({ ...prev, [product.id || product._id]: true }))}
+                                                    />
                                                 ) : (
                                                     <div className="store-product-placeholder">
                                                         <ShoppingBag size={38} />

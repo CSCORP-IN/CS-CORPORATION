@@ -63,14 +63,12 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
         isActive: true
     });
 
-    // UPI Settings State
+    // UPI Settings State (UPI ID only — QR is generated dynamically at runtime)
     const [upiSettings, setUpiSettings] = useState({
         upiId: '',
         payeeName: 'Chaudhary & Sons',
-        customQrUrl: '',
         paymentInstructions: ''
     });
-    const [qrFile, setQrFile] = useState(null);
     const [sampleQrDataUrl, setSampleQrDataUrl] = useState('');
     const [savingUpi, setSavingUpi] = useState(false);
 
@@ -156,7 +154,6 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 setUpiSettings({
                     upiId: data.settings.upiId || '',
                     payeeName: data.settings.payeeName || 'Chaudhary & Sons',
-                    customQrUrl: data.settings.customQrUrl || '',
                     paymentInstructions: data.settings.paymentInstructions || ''
                 });
             }
@@ -262,36 +259,29 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
         }
     };
 
-    // UPI Settings Save
+    // UPI Settings Save (JSON only — no QR image stored)
     const handleSaveUpiSettings = async (e) => {
         e.preventDefault();
         setSavingUpi(true);
         setFeedback({ type: '', message: '' });
         try {
-            const formData = new FormData();
-            formData.append('upiId', upiSettings.upiId.trim());
-            formData.append('payeeName', upiSettings.payeeName.trim());
-            formData.append('customQrUrl', upiSettings.customQrUrl.trim());
-            formData.append('paymentInstructions', upiSettings.paymentInstructions.trim());
-            if (qrFile) {
-                formData.append('qrImage', qrFile);
-            }
-
             const res = await fetch(`${API_BASE_URL}/api/store/admin/settings`, {
                 method: 'PUT',
-                headers: getAuthHeaders(),
-                body: formData
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                    upiId: upiSettings.upiId.trim(),
+                    payeeName: upiSettings.payeeName.trim(),
+                    paymentInstructions: upiSettings.paymentInstructions.trim()
+                })
             });
             const data = await res.json();
             if (res.ok && data.success) {
                 setUpiSettings({
                     upiId: data.settings.upiId || '',
                     payeeName: data.settings.payeeName || 'Chaudhary & Sons',
-                    customQrUrl: data.settings.customQrUrl || '',
                     paymentInstructions: data.settings.paymentInstructions || ''
                 });
-                setQrFile(null);
-                setFeedback({ type: 'success', message: 'UPI QR payment settings saved! Users will see this QR upon order acceptance.' });
+                setFeedback({ type: 'success', message: 'UPI ID saved! Exact-amount QR will be generated at runtime when users pay.' });
             } else {
                 setFeedback({ type: 'error', message: data.message || 'Failed to save UPI settings.' });
             }
@@ -709,14 +699,6 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                         />
                                     </div>
                                     <div className="modal-field full-width">
-                                        <label>Upload Custom UPI QR Image (Optional — Dynamic QR auto-generates from UPI ID)</label>
-                                        <input
-                                            type="file"
-                                            accept="image/png,image/jpeg,image/webp"
-                                            onChange={(e) => setQrFile(e.target.files?.[0] || null)}
-                                        />
-                                    </div>
-                                    <div className="modal-field full-width">
                                         <label>Payment Instructions Shown to Users</label>
                                         <textarea
                                             rows={2}
@@ -730,39 +712,27 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                 <div>
                                     <button type="submit" className="adm-btn adm-btn-fulfill" disabled={savingUpi}>
                                         <Save size={15} />
-                                        <span>{savingUpi ? 'Saving UPI Settings...' : 'Save UPI QR Settings'}</span>
+                                        <span>{savingUpi ? 'Saving UPI Settings...' : 'Save UPI ID'}</span>
                                     </button>
                                 </div>
                             </div>
 
                             <div className="adm-upi-preview-box">
                                 <span style={{ fontSize: '0.76rem', fontWeight: 800, textTransform: 'uppercase', color: '#52525b' }}>
-                                    Live UPI QR Preview
+                                    Runtime UPI QR Preview
                                 </span>
                                 {sampleQrDataUrl ? (
-                                    <img src={sampleQrDataUrl} alt="Auto-generated Dynamic UPI QR" />
-                                ) : upiSettings.customQrUrl ? (
-                                    <img src={resolveMediaUrl(upiSettings.customQrUrl)} alt="Uploaded Custom UPI QR" />
+                                    <img src={sampleQrDataUrl} alt="Runtime Generated UPI QR" />
                                 ) : (
                                     <div style={{ padding: '26px 12px', color: '#71717a', fontSize: '0.82rem' }}>
-                                        Enter your UPI ID or upload a QR image to activate user payments.
+                                        Enter your UPI ID — exact-amount QR codes are generated automatically at runtime for each user order (nothing stored).
                                     </div>
                                 )}
                                 <small style={{ color: '#52525b', fontSize: '0.78rem' }}>
                                     {upiSettings.upiId
-                                        ? `Exact order amount auto-embedded for ${upiSettings.upiId}`
+                                        ? `Generated live at runtime for ${upiSettings.upiId}`
                                         : 'No UPI ID configured yet'}
                                 </small>
-                                {upiSettings.customQrUrl && (
-                                    <button
-                                        type="button"
-                                        className="adm-btn adm-btn-secondary"
-                                        style={{ padding: '5px 10px', fontSize: '0.75rem' }}
-                                        onClick={() => setUpiSettings({ ...upiSettings, customQrUrl: '' })}
-                                    >
-                                        Remove Uploaded Static QR
-                                    </button>
-                                )}
                             </div>
                         </form>
                     </section>

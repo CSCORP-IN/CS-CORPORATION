@@ -17,11 +17,6 @@ const storeSettingsSchema = new mongoose.Schema({
         trim: true,
         default: 'Chaudhary & Sons'
     },
-    customQrUrl: {
-        type: String,
-        trim: true,
-        default: ''
-    },
     paymentInstructions: {
         type: String,
         trim: true,
