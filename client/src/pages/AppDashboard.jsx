@@ -36,6 +36,7 @@ const AppDashboard = () => {
             return raw ? JSON.parse(raw) : null;
         } catch { return null; }
     });
+    const [storeOrders, setStoreOrders] = useState([]);
     const [loading, setLoading] = useState(() => !(khataSummary || lockerSummary || profileStats));
     const [showPrefModal, setShowPrefModal] = useState(false);
 
@@ -91,6 +92,19 @@ const AppDashboard = () => {
                     setProfileStats(pStats);
                     if (pStats) {
                         try { localStorage.setItem(`cache_dash_profile_${userKey}`, JSON.stringify(pStats)); } catch { }
+                    }
+                }
+            }
+
+            // 4. Fetch CS Store Orders summary if module active
+            if (isModuleActive('store')) {
+                const storeRes = await fetch(`${API_BASE_URL}/api/store/orders/my`, {
+                    headers: getAuthHeaders()
+                });
+                if (storeRes.ok) {
+                    const sData = await storeRes.json();
+                    if (sData.success && Array.isArray(sData.orders)) {
+                        setStoreOrders(sData.orders);
                     }
                 }
             }
@@ -178,6 +192,62 @@ const AppDashboard = () => {
 
             {/* SUMMARY CARDS STACK (Vertical Mobile-First Layout) */}
             <div className="app-dash-cards-stack">
+                {/* 0. CS STORE & ORDERS SUMMARY */}
+                {isModuleActive('store') && (
+                    <div className="app-dash-card card-khatakit">
+                        <div className="app-dash-card-header">
+                            <div className="app-dash-card-title-group">
+                                <div className="app-dash-icon-circle orange">
+                                    <ShoppingBag size={18} />
+                                </div>
+                                <div>
+                                    <h3>CS Store &amp; Orders</h3>
+                                    <span className="card-sub-tag">Digital Services &amp; UPI QR Orders</span>
+                                </div>
+                            </div>
+                            <Link to="/store" className="card-action-arrow">
+                                <span>Store</span>
+                                <ChevronRight size={16} />
+                            </Link>
+                        </div>
+
+                        <div className="app-dash-metrics-grid">
+                            <div className="dash-metric-item">
+                                <span className="metric-label">My Orders</span>
+                                <strong className="metric-val text-orange">{storeOrders.length}</strong>
+                                <small className="metric-sub">Total Requests</small>
+                            </div>
+                            <div className="dash-metric-item">
+                                <span className="metric-label">Ready to Pay</span>
+                                <strong className="metric-val text-rose">
+                                    {storeOrders.filter((o) => o.status === 'accepted').length}
+                                </strong>
+                                <small className="metric-sub">Pay via UPI QR</small>
+                            </div>
+                            <div className="dash-metric-item">
+                                <span className="metric-label">In Progress</span>
+                                <strong className="metric-val">
+                                    {storeOrders.filter((o) => ['requested', 'payment_submitted', 'paid'].includes(o.status)).length}
+                                </strong>
+                                <small className="metric-sub">Pending / Paid</small>
+                            </div>
+                            <div className="dash-metric-item">
+                                <span className="metric-label">Fulfilled</span>
+                                <strong className="metric-val text-emerald">
+                                    {storeOrders.filter((o) => o.status === 'fulfilled').length}
+                                </strong>
+                                <small className="metric-sub">Delivered Services</small>
+                            </div>
+                        </div>
+
+                        <div className="card-mini-action-row">
+                            <Link to="/store?tab=orders" className="card-inline-link">
+                                Track My Orders <ChevronRight size={14} />
+                            </Link>
+                        </div>
+                    </div>
+                )}
+
                 {/* 1. KHATAKIT EXPENSE, EMI & SIP SUMMARY */}
                 {isModuleActive('khatakit') && (
                     <div className="app-dash-card card-khatakit">

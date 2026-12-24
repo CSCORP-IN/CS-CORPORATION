@@ -9,6 +9,15 @@ import './WorkspacePreferencesModal.css';
 
 export const AVAILABLE_MODULES = [
     {
+        id: 'store',
+        title: 'CS Store (Services)',
+        tag: 'Digital Services',
+        desc: 'Request curated digital services, pay via UPI QR once approved & track fulfillment.',
+        icon: ShoppingBag,
+        color: '#f97316',
+        route: '/store'
+    },
+    {
         id: 'khatakit',
         title: 'Chaudhary KhataKit',
         tag: 'Personal Finance',
@@ -54,22 +63,13 @@ export const AVAILABLE_MODULES = [
         route: '/courses'
     },
     {
-        id: 'store',
-        title: 'CS Store (Services)',
-        tag: 'Digital Services',
-        desc: 'Request curated digital services, pay via UPI QR once approved & track fulfillment.',
-        icon: ShoppingBag,
-        color: '#f97316',
-        route: '/store'
-    },
-    {
         id: 'hub',
         title: 'Foundational Hub (CS Corp)',
         tag: 'Enterprise Holding',
         desc: 'Chaudhary & Sons parent enterprise overview, family portfolios & strategic advisory.',
         icon: Layers,
         color: '#f59e0b',
-        route: '/'
+        route: '/chaudhary-and-sons'
     }
 ];
 

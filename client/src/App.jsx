@@ -60,6 +60,7 @@ function AppRoutes() {
   const userModules = Array.isArray(user?.enabledModules) ? user.enabledModules : [];
   const onlyKhataKit = userModules.length === 1 && userModules[0] === 'khatakit';
   const onlyCSLocker = userModules.length === 1 && userModules[0] === 'cslocker';
+  const onlyStore = userModules.length === 1 && userModules[0] === 'store';
 
   const getSubdomainHome = () => {
     if (isAnantSubdomain) return <AnantPortfolio />;
@@ -74,6 +75,7 @@ function AppRoutes() {
     if (isAuthenticated) {
         if (onlyKhataKit) return <KhataKit />;
         if (onlyCSLocker) return <CSLocker />;
+        if (onlyStore) return <Store />;
         return <AppDashboard />;
     }
 

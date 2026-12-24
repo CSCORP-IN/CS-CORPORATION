@@ -1050,7 +1050,7 @@ app.put('/api/user/preferences', requireAuth, async (req, res) => {
     const { enabledModules } = req.body;
 
     try {
-        const VALID_WORKSPACE_MODULES = ['khatakit', 'cslocker', 'articles', 'csdocs', 'csconnect', 'hub'];
+        const VALID_WORKSPACE_MODULES = ['khatakit', 'cslocker', 'store', 'articles', 'csdocs', 'csconnect', 'hub'];
         const cleanModules = Array.isArray(enabledModules)
             ? [...new Set(enabledModules.filter(m => VALID_WORKSPACE_MODULES.includes(m)))]
             : [];

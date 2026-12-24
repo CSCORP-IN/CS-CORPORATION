@@ -125,13 +125,24 @@ const Navbar = () => {
 
                     <div className="dropdown-menu-content">
                         <ul className="dropdown-links-list">
+                            {isAuthenticated && (
+                                <li>
+                                    <NavLink to="/dashboard" onClick={() => setIsOpen(false)} className="dropdown-item-link">
+                                        <div className="dropdown-item-icon"><LayoutDashboard size={18} /></div>
+                                        <div className="dropdown-item-info">
+                                            <span className="dropdown-item-title">Workspace Dashboard</span>
+                                            <span className="dropdown-item-desc">Personal Overview &amp; Quick Stats</span>
+                                        </div>
+                                    </NavLink>
+                                </li>
+                            )}
                             {canShow('hub') && (
                                 <li>
-                                    <NavLink to="/" end onClick={() => setIsOpen(false)} className="dropdown-item-link">
+                                    <NavLink to="/chaudhary-and-sons" onClick={() => setIsOpen(false)} className="dropdown-item-link">
                                         <div className="dropdown-item-icon"><Layers size={18} /></div>
                                         <div className="dropdown-item-info">
-                                            <span className="dropdown-item-title">Chaudhary & Sons</span>
-                                            <span className="dropdown-item-desc">Enterprise & Holdings Hub</span>
+                                            <span className="dropdown-item-title">Chaudhary &amp; Sons</span>
+                                            <span className="dropdown-item-desc">Enterprise &amp; Holdings Hub</span>
                                         </div>
                                     </NavLink>
                                 </li>
