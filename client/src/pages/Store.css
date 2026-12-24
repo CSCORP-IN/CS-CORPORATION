@@ -399,6 +399,130 @@
   flex: 1;
 }
 
+.store-clickable {
+  cursor: pointer;
+}
+
+.store-view-details-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  color: #ea580c;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.store-view-details-link:hover {
+  opacity: 0.8;
+  text-decoration: underline;
+}
+
+/* Full Service Detail Modal */
+.detail-modal-card {
+  width: 100%;
+  max-width: 600px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle, #e4e4e7);
+  border-radius: 24px;
+  box-shadow: 0 24px 60px -15px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-modal-media {
+  position: relative;
+  height: 230px;
+  background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 50%, #ecfdf5 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.detail-modal-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.detail-modal-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(9, 9, 11, 0.72);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.detail-modal-body {
+  padding: 22px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-modal-title {
+  font-size: 1.35rem;
+  font-weight: 900;
+  color: var(--text-main, #09090b);
+  margin: 0;
+  line-height: 1.3;
+}
+
+.detail-modal-desc-box {
+  background: var(--bg-secondary, #f4f4f8);
+  border: 1px solid var(--border-subtle, #e4e4e7);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detail-modal-desc-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-subtle, #71717a);
+}
+
+.detail-modal-desc-text {
+  font-size: 0.92rem;
+  color: var(--text-main, #09090b);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.detail-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle, #e4e4e7);
+}
+
 .store-product-footer {
   display: flex;
   align-items: center;

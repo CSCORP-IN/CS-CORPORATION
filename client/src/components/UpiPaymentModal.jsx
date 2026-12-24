@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import {
-    X, Copy, Check, Smartphone, Upload, ShieldCheck, AlertCircle, Sparkles
+    X, Copy, Check, Upload, ShieldCheck, AlertCircle, Sparkles
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { getAuthHeaders } from '../utils/authToken';
@@ -105,15 +105,17 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
             setError('Please enter a valid 12-digit UPI UTR / Transaction Reference Number.');
             return;
         }
+        if (!proofFile) {
+            setError('Please upload your UPI payment screenshot before submitting.');
+            return;
+        }
 
         setSubmitting(true);
         setError('');
         try {
             const formData = new FormData();
             formData.append('utr', cleanUtr);
-            if (proofFile) {
-                formData.append('proof', proofFile);
-            }
+            formData.append('proof', proofFile);
 
             const res = await fetch(`${API_BASE_URL}/api/store/orders/${order.id || order._id}/payment/submit`, {
                 method: 'POST',
@@ -189,11 +191,6 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
                                         </button>
                                     </>
                                 )}
-                                {paymentInfo.upiUri && (
-                                    <a href={paymentInfo.upiUri} className="upi-app-link-btn">
-                                        <Smartphone size={14} /> Open UPI App
-                                    </a>
-                                )}
                             </div>
 
                             {paymentInfo.paymentInstructions && (
@@ -218,11 +215,12 @@ const UpiPaymentModal = ({ order, isOpen, onClose, onPaymentSubmitted }) => {
                             <div className="upi-field">
                                 <label htmlFor="upi-proof-input">
                                     <Upload size={13} style={{ display: 'inline', marginRight: 5 }} />
-                                    Payment Screenshot (Optional, recommended for faster verification)
+                                    Payment Screenshot * (Required)
                                 </label>
                                 <input
                                     id="upi-proof-input"
                                     type="file"
+                                    required
                                     accept="image/png,image/jpeg,image/webp,image/gif"
                                     onChange={handleFileChange}
                                 />

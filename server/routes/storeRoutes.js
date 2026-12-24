@@ -302,6 +302,13 @@ router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload
             proofUrl = `/api/store/media/${savedMedia.id}`;
         }
 
+        if (!proofUrl) {
+            return res.status(400).json({
+                success: false,
+                message: 'Payment screenshot is required. Please upload your UPI payment screenshot.'
+            });
+        }
+
         const updated = await updateStoreOrderById(order.id, {
             status: 'payment_submitted',
             paymentProvider: 'upi_qr',

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
     ShoppingBag, Search, Clock, Sparkles, CheckCircle2, AlertCircle,
-    ArrowRight, Shield, RefreshCw, Package, X, Layers, LogIn
+    ArrowRight, Shield, RefreshCw, Package, X, Layers, LogIn, Eye
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
@@ -33,6 +33,9 @@ const Store = () => {
 
     const [orders, setOrders] = useState([]);
     const [loadingOrders, setLoadingOrders] = useState(false);
+
+    // Service Detail Modal State
+    const [detailProduct, setDetailProduct] = useState(null);
 
     // Purchase Request Modal State
     const [requestingProduct, setRequestingProduct] = useState(null);
@@ -365,7 +368,13 @@ const Store = () => {
 
                                     return (
                                         <article key={product.id || product._id} className="store-product-card">
-                                            <div className="store-product-media">
+                                            <div
+                                                className="store-product-media store-clickable"
+                                                onClick={() => setDetailProduct(product)}
+                                                role="button"
+                                                tabIndex={0}
+                                                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDetailProduct(product); }}
+                                            >
                                                 {product.imageUrl && !brokenImgs[product.id || product._id] ? (
                                                     <img
                                                         src={resolveMediaUrl(product.imageUrl)}
@@ -396,8 +405,21 @@ const Store = () => {
                                                         </span>
                                                     )}
                                                 </div>
-                                                <h3 className="store-product-title">{product.title}</h3>
+                                                <h3
+                                                    className="store-product-title store-clickable"
+                                                    onClick={() => setDetailProduct(product)}
+                                                >
+                                                    {product.title}
+                                                </h3>
                                                 <p className="store-product-desc">{product.description}</p>
+                                                <button
+                                                    type="button"
+                                                    className="store-view-details-link"
+                                                    onClick={() => setDetailProduct(product)}
+                                                >
+                                                    <Eye size={14} />
+                                                    <span>View Full Details</span>
+                                                </button>
 
                                                 <div className="store-product-footer">
                                                     <div className="store-price-block">
@@ -479,6 +501,104 @@ const Store = () => {
                     </>
                 )}
             </div>
+
+            {/* Full Service Details Modal */}
+            {detailProduct && createPortal(
+                <div className="upi-modal-backdrop animate-fade-in" onClick={() => setDetailProduct(null)}>
+                    <div className="detail-modal-card" onClick={(e) => e.stopPropagation()}>
+                        <div className="detail-modal-media">
+                            {detailProduct.imageUrl && !brokenImgs[detailProduct.id || detailProduct._id] ? (
+                                <img
+                                    src={resolveMediaUrl(detailProduct.imageUrl)}
+                                    alt={detailProduct.title}
+                                    onError={() => setBrokenImgs((prev) => ({ ...prev, [detailProduct.id || detailProduct._id]: true }))}
+                                />
+                            ) : (
+                                <div className="store-product-placeholder">
+                                    <ShoppingBag size={46} />
+                                    <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>CS Digital Service</span>
+                                </div>
+                            )}
+                            <button
+                                type="button"
+                                className="detail-modal-close-btn"
+                                onClick={() => setDetailProduct(null)}
+                                aria-label="Close"
+                            >
+                                <X size={18} />
+                            </button>
+                            <div className="store-product-badges" style={{ right: 56 }}>
+                                <span className="store-cat-badge">{detailProduct.category || 'Digital Service'}</span>
+                                {detailProduct.originalPrice > detailProduct.price && (
+                                    <span className="store-discount-badge">
+                                        {Math.round(((detailProduct.originalPrice - detailProduct.price) / detailProduct.originalPrice) * 100)}% OFF
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="detail-modal-body">
+                            <div className="store-product-timeline">
+                                <Clock size={14} />
+                                <span>Delivery: {detailProduct.deliveryTimeline || '24-48 Hours'}</span>
+                                {detailProduct.stockQty > 0 && (
+                                    <span style={{ color: '#ea580c', marginLeft: 'auto' }}>
+                                        • {detailProduct.stockQty} slot{detailProduct.stockQty > 1 ? 's' : ''} left
+                                    </span>
+                                )}
+                            </div>
+
+                            <h2 className="detail-modal-title">{detailProduct.title}</h2>
+
+                            <div className="detail-modal-desc-box">
+                                <div className="detail-modal-desc-label">Full Service Description</div>
+                                <div className="detail-modal-desc-text">{detailProduct.description}</div>
+                            </div>
+
+                            <div className="detail-modal-footer">
+                                <div className="store-price-block">
+                                    <span className="store-price-current" style={{ fontSize: '1.5rem' }}>
+                                        ₹{Number(detailProduct.price || 0).toLocaleString('en-IN')}
+                                    </span>
+                                    {detailProduct.originalPrice > detailProduct.price && (
+                                        <span className="store-price-mrp">
+                                            MRP ₹{Number(detailProduct.originalPrice).toLocaleString('en-IN')}
+                                        </span>
+                                    )}
+                                </div>
+
+                                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                    <button
+                                        type="button"
+                                        className="btn-secondary"
+                                        onClick={() => setDetailProduct(null)}
+                                    >
+                                        Close
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="store-request-btn"
+                                        disabled={detailProduct.stockQty === 0}
+                                        onClick={() => {
+                                            const chosen = detailProduct;
+                                            setDetailProduct(null);
+                                            handleOpenRequestModal(chosen);
+                                        }}
+                                    >
+                                        <span>
+                                            {detailProduct.stockQty === 0
+                                                ? 'Slots Full'
+                                                : (isAuthenticated ? 'Request Order' : 'Sign In to Order')}
+                                        </span>
+                                        {detailProduct.stockQty !== 0 && <ArrowRight size={15} />}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>,
+                document.body
+            )}
 
             {/* Purchase Request Modal */}
             {requestingProduct && createPortal(
