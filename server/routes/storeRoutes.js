@@ -109,7 +109,7 @@ router.get('/products', async (req, res) => {
 router.get('/products/:id', async (req, res) => {
     try {
         const product = await findStoreProductById(req.params.id);
-        if (!product || !product.isActive) {
+        if (!product || product.visibility === 'hidden') {
             return res.status(404).json({ success: false, message: 'Service not found.' });
         }
         return res.json({ success: true, product });
@@ -135,8 +135,11 @@ router.post('/orders', requireAuth, async (req, res) => {
         }
 
         const product = await findStoreProductById(productId);
-        if (!product || !product.isActive) {
+        if (!product || product.visibility === 'hidden') {
             return res.status(404).json({ success: false, message: 'This service is no longer available.' });
+        }
+        if (product.visibility === 'coming_soon') {
+            return res.status(400).json({ success: false, message: 'This service is Coming Soon and not open for orders yet.' });
         }
 
         if (product.stockQty >= 0 && product.stockQty < qty) {
@@ -399,7 +402,7 @@ router.get('/admin/products', requireAdmin, async (req, res) => {
 
 router.post('/admin/products', requireAdmin, async (req, res) => {
     try {
-        const { title, description, category, productType, billingCycle, deliveryTimeline, price, originalPrice, imageUrl, stockQty, isActive } = req.body || {};
+        const { title, description, category, productType, billingCycle, deliveryTimeline, price, originalPrice, imageUrl, stockQty, isActive, visibility } = req.body || {};
         if (!title || !String(title).trim()) {
             return res.status(400).json({ success: false, message: 'Service title is required.' });
         }
@@ -422,7 +425,8 @@ router.post('/admin/products', requireAdmin, async (req, res) => {
             originalPrice,
             imageUrl,
             stockQty,
-            isActive: isActive !== undefined ? Boolean(isActive) : true,
+            visibility: visibility || (isActive === false ? 'hidden' : 'active'),
+            isActive: visibility ? visibility === 'active' : (isActive !== undefined ? Boolean(isActive) : true),
             createdBy: req.authUser.email
         });
 

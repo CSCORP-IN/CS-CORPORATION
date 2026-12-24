@@ -372,14 +372,16 @@ const Store = () => {
                         ) : (
                             <div className="store-products-grid">
                                 {filteredProducts.map((product) => {
+                                    const isComingSoon = product.visibility === 'coming_soon';
                                     const outOfStock = product.stockQty === 0;
+                                    const isDisabled = isComingSoon || outOfStock;
                                     const hasDiscount = product.originalPrice && product.originalPrice > product.price;
                                     const discountPct = hasDiscount
                                         ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
                                         : 0;
 
                                     return (
-                                        <article key={product.id || product._id} className="store-product-card">
+                                        <article key={product.id || product._id} className={`store-product-card ${isComingSoon ? 'is-coming-soon' : ''}`}>
                                             <div
                                                 className="store-product-media store-clickable"
                                                 onClick={() => setDetailProduct(product)}
@@ -405,8 +407,11 @@ const Store = () => {
                                                         {product.productType === 'subscription' && (
                                                             <span className="store-sub-badge">Subscription</span>
                                                         )}
+                                                        {isComingSoon && (
+                                                            <span className="store-coming-soon-badge">Coming Soon</span>
+                                                        )}
                                                     </div>
-                                                    {discountPct > 0 && (
+                                                    {!isComingSoon && discountPct > 0 && (
                                                         <span className="store-discount-badge">{discountPct}% OFF</span>
                                                     )}
                                                 </div>
@@ -415,8 +420,8 @@ const Store = () => {
                                             <div className="store-product-body">
                                                 <div className="store-product-timeline">
                                                     <Clock size={13} />
-                                                    <span>{product.deliveryTimeline || '24-48 Hours'}</span>
-                                                    {product.stockQty > 0 && (
+                                                    <span>{isComingSoon ? 'Launching Soon' : (product.deliveryTimeline || '24-48 Hours')}</span>
+                                                    {!isComingSoon && product.stockQty > 0 && (
                                                         <span style={{ color: '#ea580c', marginLeft: 'auto' }}>
                                                             • {product.stockQty} slot{product.stockQty > 1 ? 's' : ''} left
                                                         </span>
@@ -455,12 +460,18 @@ const Store = () => {
 
                                                     <button
                                                         type="button"
-                                                        className="store-request-btn"
-                                                        disabled={outOfStock}
-                                                        onClick={() => handleOpenRequestModal(product)}
+                                                        className={`store-request-btn ${isComingSoon ? 'coming-soon-btn' : ''}`}
+                                                        disabled={isDisabled}
+                                                        onClick={() => !isDisabled && handleOpenRequestModal(product)}
                                                     >
-                                                        <span>{outOfStock ? 'Slots Full' : (isAuthenticated ? 'Request Order' : 'Sign In to Order')}</span>
-                                                        {!outOfStock && <ArrowRight size={15} />}
+                                                        <span>
+                                                            {isComingSoon
+                                                                ? 'Coming Soon'
+                                                                : outOfStock
+                                                                    ? 'Slots Full'
+                                                                    : (isAuthenticated ? 'Request Order' : 'Sign In to Order')}
+                                                        </span>
+                                                        {!isDisabled && <ArrowRight size={15} />}
                                                     </button>
                                                 </div>
                                             </div>
@@ -553,8 +564,11 @@ const Store = () => {
                                     {detailProduct.productType === 'subscription' && (
                                         <span className="store-sub-badge">Subscription</span>
                                     )}
+                                    {detailProduct.visibility === 'coming_soon' && (
+                                        <span className="store-coming-soon-badge">Coming Soon</span>
+                                    )}
                                 </div>
-                                {detailProduct.originalPrice > detailProduct.price && (
+                                {detailProduct.visibility !== 'coming_soon' && detailProduct.originalPrice > detailProduct.price && (
                                     <span className="store-discount-badge">
                                         {Math.round(((detailProduct.originalPrice - detailProduct.price) / detailProduct.originalPrice) * 100)}% OFF
                                     </span>
@@ -607,20 +621,23 @@ const Store = () => {
                                     </button>
                                     <button
                                         type="button"
-                                        className="store-request-btn"
-                                        disabled={detailProduct.stockQty === 0}
+                                        className={`store-request-btn ${detailProduct.visibility === 'coming_soon' ? 'coming-soon-btn' : ''}`}
+                                        disabled={detailProduct.visibility === 'coming_soon' || detailProduct.stockQty === 0}
                                         onClick={() => {
+                                            if (detailProduct.visibility === 'coming_soon' || detailProduct.stockQty === 0) return;
                                             const chosen = detailProduct;
                                             setDetailProduct(null);
                                             handleOpenRequestModal(chosen);
                                         }}
                                     >
                                         <span>
-                                            {detailProduct.stockQty === 0
-                                                ? 'Slots Full'
-                                                : (isAuthenticated ? 'Request Order' : 'Sign In to Order')}
+                                            {detailProduct.visibility === 'coming_soon'
+                                                ? 'Coming Soon'
+                                                : detailProduct.stockQty === 0
+                                                    ? 'Slots Full'
+                                                    : (isAuthenticated ? 'Request Order' : 'Sign In to Order')}
                                         </span>
-                                        {detailProduct.stockQty !== 0 && <ArrowRight size={15} />}
+                                        {detailProduct.visibility !== 'coming_soon' && detailProduct.stockQty !== 0 && <ArrowRight size={15} />}
                                     </button>
                                 </div>
                             </div>

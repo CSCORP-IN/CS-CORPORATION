@@ -289,6 +289,7 @@ const SCHEMA_STATEMENTS = [
         image_url TEXT NULL,
         stock_qty INT NOT NULL DEFAULT -1,
         is_active TINYINT(1) NOT NULL DEFAULT 1,
+        visibility ENUM('active', 'coming_soon', 'hidden') NOT NULL DEFAULT 'active',
         created_by VARCHAR(191) NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -386,6 +387,11 @@ export const initMySQL = async () => {
                 const [spBillingCols] = await conn.query("SHOW COLUMNS FROM store_products LIKE 'billing_cycle'");
                 if (!Array.isArray(spBillingCols) || spBillingCols.length === 0) {
                     await conn.query('ALTER TABLE store_products ADD COLUMN billing_cycle VARCHAR(32) NULL AFTER product_type');
+                }
+                const [spVisCols] = await conn.query("SHOW COLUMNS FROM store_products LIKE 'visibility'");
+                if (!Array.isArray(spVisCols) || spVisCols.length === 0) {
+                    await conn.query("ALTER TABLE store_products ADD COLUMN visibility ENUM('active', 'coming_soon', 'hidden') NOT NULL DEFAULT 'active' AFTER is_active");
+                    await conn.query("UPDATE store_products SET visibility = 'hidden' WHERE is_active = 0");
                 }
                 const [soBillingCols] = await conn.query("SHOW COLUMNS FROM store_orders LIKE 'billing_cycle'");
                 if (!Array.isArray(soBillingCols) || soBillingCols.length === 0) {

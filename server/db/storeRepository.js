@@ -145,6 +145,13 @@ export const saveStoreUpiSettings = async (data) => {
 // ==========================================================
 const VALID_PRODUCT_TYPES = new Set(['service', 'subscription', 'digital', 'physical']);
 const VALID_BILLING_CYCLES = new Set(['month', 'hour', 'year']);
+const VALID_VISIBILITIES = new Set(['active', 'coming_soon', 'hidden']);
+
+const normalizeVisibility = (visibility, isActive) => {
+    if (visibility && VALID_VISIBILITIES.has(visibility)) return visibility;
+    if (isActive === false) return 'hidden';
+    return 'active';
+};
 
 const normalizeBillingCycle = (productType, billingCycle) => {
     if (productType !== 'subscription') return null;
@@ -168,7 +175,8 @@ const mapProductRow = (row) => {
         originalPrice: row.original_price !== null && row.original_price !== undefined ? Number(row.original_price) : null,
         imageUrl: row.image_url || '',
         stockQty: row.stock_qty !== undefined && row.stock_qty !== null ? Number(row.stock_qty) : -1,
-        isActive: Boolean(row.is_active),
+        isActive: (row.visibility ? row.visibility === 'active' : Boolean(row.is_active)),
+        visibility: row.visibility || (row.is_active ? 'active' : 'hidden'),
         createdBy: row.created_by || '',
         createdAt: row.created_at ? new Date(row.created_at) : undefined,
         updatedAt: row.updated_at ? new Date(row.updated_at) : undefined
@@ -192,7 +200,8 @@ const mapProductDoc = (doc) => {
         originalPrice: obj.originalPrice !== null && obj.originalPrice !== undefined ? Number(obj.originalPrice) : null,
         imageUrl: obj.imageUrl || '',
         stockQty: obj.stockQty !== undefined && obj.stockQty !== null ? Number(obj.stockQty) : -1,
-        isActive: obj.isActive !== false,
+        isActive: obj.visibility ? obj.visibility === 'active' : obj.isActive !== false,
+        visibility: obj.visibility || (obj.isActive === false ? 'hidden' : 'active'),
         createdBy: obj.createdBy || '',
         createdAt: obj.createdAt,
         updatedAt: obj.updatedAt
@@ -203,12 +212,19 @@ export const listStoreProducts = async ({ includeInactive = false } = {}) => {
     if (isMySQLConnected()) {
         const sql = includeInactive
             ? 'SELECT * FROM store_products ORDER BY created_at DESC'
-            : 'SELECT * FROM store_products WHERE is_active = 1 ORDER BY created_at DESC';
+            : "SELECT * FROM store_products WHERE visibility IN ('active', 'coming_soon') ORDER BY created_at DESC";
         const [rows] = await getPool().execute(sql);
         return rows.map(mapProductRow);
     }
 
-    const query = includeInactive ? {} : { isActive: true };
+    const query = includeInactive
+        ? {}
+        : {
+            $or: [
+                { visibility: { $in: ['active', 'coming_soon'] } },
+                { visibility: { $exists: false }, isActive: true }
+            ]
+        };
     const docs = await StoreProduct.find(query).sort({ createdAt: -1 });
     return docs.map(mapProductDoc);
 };
@@ -246,7 +262,8 @@ export const createStoreProduct = async (data) => {
     const stockQty = (data.stockQty !== undefined && data.stockQty !== null && data.stockQty !== '')
         ? Number(data.stockQty)
         : -1;
-    const isActive = data.isActive === undefined ? true : Boolean(data.isActive);
+    const visibility = normalizeVisibility(data.visibility, data.isActive);
+    const isActive = visibility === 'active';
     const createdBy = String(data.createdBy || '').trim().toLowerCase();
 
     if (isMySQLConnected()) {
@@ -255,12 +272,12 @@ export const createStoreProduct = async (data) => {
         await getPool().execute(
             `INSERT INTO store_products (
                 id, title, slug, description, category, product_type, billing_cycle, delivery_timeline,
-                price, original_price, image_url, stock_qty, is_active, created_by, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                price, original_price, image_url, stock_qty, is_active, visibility, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 id, title, slug, description, category, productType, billingCycle, deliveryTimeline,
                 price, originalPrice, imageUrl || null, Number.isNaN(stockQty) ? -1 : stockQty,
-                isActive ? 1 : 0, createdBy || null, now, now
+                isActive ? 1 : 0, visibility, createdBy || null, now, now
             ]
         );
         return await findStoreProductById(id);
@@ -279,6 +296,7 @@ export const createStoreProduct = async (data) => {
         imageUrl,
         stockQty: Number.isNaN(stockQty) ? -1 : stockQty,
         isActive,
+        visibility,
         createdBy
     });
     return mapProductDoc(doc);
@@ -321,7 +339,17 @@ export const updateStoreProductById = async (id, data) => {
             sets.push('stock_qty = ?');
             params.push(Number.isNaN(val) ? -1 : val);
         }
-        if (data.isActive !== undefined) { sets.push('is_active = ?'); params.push(data.isActive ? 1 : 0); }
+        if (data.visibility !== undefined && VALID_VISIBILITIES.has(data.visibility)) {
+            sets.push('visibility = ?');
+            params.push(data.visibility);
+            sets.push('is_active = ?');
+            params.push(data.visibility === 'active' ? 1 : 0);
+        } else if (data.isActive !== undefined) {
+            sets.push('is_active = ?');
+            params.push(data.isActive ? 1 : 0);
+            sets.push('visibility = ?');
+            params.push(data.isActive ? 'active' : 'hidden');
+        }
 
         if (sets.length > 0) {
             params.push(cleanId);
@@ -352,7 +380,13 @@ export const updateStoreProductById = async (id, data) => {
         const val = (data.stockQty === '' || data.stockQty === null) ? -1 : Number(data.stockQty);
         updates.stockQty = Number.isNaN(val) ? -1 : val;
     }
-    if (data.isActive !== undefined) updates.isActive = Boolean(data.isActive);
+    if (data.visibility !== undefined && VALID_VISIBILITIES.has(data.visibility)) {
+        updates.visibility = data.visibility;
+        updates.isActive = data.visibility === 'active';
+    } else if (data.isActive !== undefined) {
+        updates.isActive = Boolean(data.isActive);
+        updates.visibility = data.isActive ? 'active' : 'hidden';
+    }
 
     const updated = await StoreProduct.findByIdAndUpdate(cleanId, updates, { new: true });
     return mapProductDoc(updated);

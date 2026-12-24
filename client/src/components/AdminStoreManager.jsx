@@ -67,7 +67,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
         originalPrice: '',
         imageUrl: '',
         stockQty: '-1',
-        isActive: true
+        visibility: 'active'
     });
 
     // UPI Settings State (UPI ID only — QR is generated dynamically at runtime)
@@ -303,6 +303,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const openProductModal = (prod = null) => {
         if (prod) {
             setEditingProduct(prod);
+            const vis = prod.visibility || (prod.isActive === false ? 'hidden' : 'active');
             setProductForm({
                 title: prod.title || '',
                 description: prod.description || '',
@@ -314,7 +315,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 originalPrice: prod.originalPrice !== null && prod.originalPrice !== undefined ? String(prod.originalPrice) : '',
                 imageUrl: prod.imageUrl || '',
                 stockQty: String(prod.stockQty ?? -1),
-                isActive: prod.isActive !== false
+                visibility: vis
             });
         } else {
             setEditingProduct(null);
@@ -329,7 +330,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 originalPrice: '',
                 imageUrl: '',
                 stockQty: '-1',
-                isActive: true
+                visibility: 'active'
             });
         }
         setShowProductModal(true);
@@ -385,7 +386,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                     originalPrice: productForm.originalPrice === '' ? null : Number(productForm.originalPrice),
                     imageUrl: productForm.imageUrl.trim(),
                     stockQty: productForm.stockQty === '' ? -1 : Number(productForm.stockQty),
-                    isActive: Boolean(productForm.isActive)
+                    visibility: productForm.visibility || 'active',
+                    isActive: (productForm.visibility || 'active') === 'active'
                 })
             });
             const data = await res.json();
@@ -405,11 +407,13 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
 
     const handleToggleProductActive = async (prod) => {
         const id = prod.id || prod._id;
+        const currentVis = prod.visibility || (prod.isActive ? 'active' : 'hidden');
+        const nextVis = currentVis === 'active' ? 'hidden' : 'active';
         try {
             const res = await fetch(`${API_BASE_URL}/api/store/admin/products/${id}`, {
                 method: 'PUT',
                 headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-                body: JSON.stringify({ isActive: !prod.isActive })
+                body: JSON.stringify({ visibility: nextVis, isActive: nextVis === 'active' })
             });
             if (res.ok) fetchProducts();
         } catch {}
@@ -780,8 +784,10 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             </div>
                         ) : (
                             <div className="adm-products-grid">
-                                {products.map((prod) => (
-                                    <div key={prod.id || prod._id} className={`adm-product-card ${!prod.isActive ? 'is-hidden' : ''}`}>
+                                {products.map((prod) => {
+                                    const vis = prod.visibility || (prod.isActive === false ? 'hidden' : 'active');
+                                    return (
+                                    <div key={prod.id || prod._id} className={`adm-product-card ${vis === 'hidden' ? 'is-hidden' : ''}`}>
                                         <div className="adm-product-img">
                                             {prod.imageUrl ? (
                                                 <img src={resolveMediaUrl(prod.imageUrl)} alt={prod.title} />
@@ -797,8 +803,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                                         <span className="badge-pill amber">Subscription</span>
                                                     )}
                                                 </div>
-                                                <span className={`badge-pill ${prod.isActive ? 'emerald' : 'amber'}`}>
-                                                    {prod.isActive ? 'Live' : 'Hidden'}
+                                                <span className={`badge-pill ${vis === 'active' ? 'emerald' : vis === 'coming_soon' ? 'cyan' : 'amber'}`}>
+                                                    {vis === 'active' ? 'Live' : vis === 'coming_soon' ? 'Coming Soon' : 'Hidden'}
                                                 </span>
                                             </div>
                                             <h3 style={{ margin: '2px 0', fontSize: '1.02rem' }}>{prod.title}</h3>
@@ -828,7 +834,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                                     <Edit size={14} /> Edit
                                                 </button>
                                                 <button type="button" className="adm-btn adm-btn-secondary" onClick={() => handleToggleProductActive(prod)}>
-                                                    {prod.isActive ? <><EyeOff size={14} /> Hide</> : <><Eye size={14} /> Show</>}
+                                                    {vis === 'active' ? <><EyeOff size={14} /> Hide</> : <><Eye size={14} /> Make Live</>}
                                                 </button>
                                                 <button type="button" className="adm-btn adm-btn-reject" onClick={() => handleDeleteProduct(prod)}>
                                                     <Trash2 size={14} />
@@ -836,7 +842,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                             </div>
                                         </div>
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
                     </section>
@@ -947,10 +954,11 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                 <div className="modal-field">
                                     <label>Visibility</label>
                                     <select
-                                        value={productForm.isActive ? 'active' : 'hidden'}
-                                        onChange={(e) => setProductForm({ ...productForm, isActive: e.target.value === 'active' })}
+                                        value={productForm.visibility}
+                                        onChange={(e) => setProductForm({ ...productForm, visibility: e.target.value })}
                                     >
                                         <option value="active">Live on CS Store</option>
+                                        <option value="coming_soon">Coming Soon</option>
                                         <option value="hidden">Hidden (Draft)</option>
                                     </select>
                                 </div>

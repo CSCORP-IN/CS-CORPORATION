@@ -59,6 +59,11 @@ const storeProductSchema = new mongoose.Schema({
         type: Boolean,
         default: true
     },
+    visibility: {
+        type: String,
+        enum: ['active', 'coming_soon', 'hidden'],
+        default: 'active'
+    },
     createdBy: {
         type: String,
         trim: true,
