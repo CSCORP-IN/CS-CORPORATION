@@ -85,6 +85,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     // Feature Announcement Broadcast Email State
     const [showBroadcastModal, setShowBroadcastModal] = useState(false);
     const [sendingBroadcast, setSendingBroadcast] = useState(false);
+    const [confirmBroadcastSend, setConfirmBroadcastSend] = useState(false);
+    const [broadcastFeedback, setBroadcastFeedback] = useState({ type: '', message: '' });
     const [broadcastUsers, setBroadcastUsers] = useState([]);
     const [loadingBroadcastUsers, setLoadingBroadcastUsers] = useState(false);
     const [selectedRecipientEmails, setSelectedRecipientEmails] = useState([]);
@@ -478,6 +480,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
 
     const openBroadcastModal = async () => {
         setShowBroadcastModal(true);
+        setConfirmBroadcastSend(false);
+        setBroadcastFeedback({ type: '', message: '' });
         setRecipientSearch('');
         setLoadingBroadcastUsers(true);
         try {
@@ -501,6 +505,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
 
     const toggleRecipientEmail = (email) => {
         const clean = String(email || '').trim().toLowerCase();
+        setConfirmBroadcastSend(false);
         setSelectedRecipientEmails((prev) =>
             prev.includes(clean) ? prev.filter((e) => e !== clean) : [...prev, clean]
         );
@@ -509,16 +514,22 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const handleSendBroadcast = async (mode) => {
         if (mode === 'selected') {
             if (selectedRecipientEmails.length === 0) {
-                alert('Please select at least one user first.');
+                setBroadcastFeedback({ type: 'error', message: 'Please select at least one user first.' });
                 return;
             }
-            const ok = window.confirm(
-                `Send this ChaudharyStore announcement email to ${selectedRecipientEmails.length} selected user(s)?`
-            );
-            if (!ok) return;
+            if (!confirmBroadcastSend) {
+                setConfirmBroadcastSend(true);
+                setBroadcastFeedback({
+                    type: 'success',
+                    message: `Ready to email ${selectedRecipientEmails.length} selected user(s). Click "Confirm & Send Now" below to dispatch.`
+                });
+                return;
+            }
         }
+        setConfirmBroadcastSend(false);
         setSendingBroadcast(true);
         setFeedback({ type: '', message: '' });
+        setBroadcastFeedback({ type: '', message: '' });
         try {
             const highlights = broadcastForm.highlightsText
                 .split('\n')
@@ -543,14 +554,15 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
             const data = await res.json();
             if (res.ok && data.success) {
                 setFeedback({ type: 'success', message: data.message });
-                if (mode === 'selected') {
-                    setShowBroadcastModal(false);
-                }
+                setBroadcastFeedback({ type: 'success', message: data.message });
             } else {
-                setFeedback({ type: 'error', message: data.message || 'Failed to send announcement email.' });
+                const errMsg = data.message || 'Failed to send announcement email.';
+                setFeedback({ type: 'error', message: errMsg });
+                setBroadcastFeedback({ type: 'error', message: errMsg });
             }
         } catch {
             setFeedback({ type: 'error', message: 'Network error while sending announcement email.' });
+            setBroadcastFeedback({ type: 'error', message: 'Network error while sending announcement email.' });
         } finally {
             setSendingBroadcast(false);
         }
@@ -1142,6 +1154,13 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             </div>
                         </div>
 
+                        {broadcastFeedback.message && (
+                            <div className={`adm-store-banner ${broadcastFeedback.type}`} style={{ marginBottom: 14 }}>
+                                {broadcastFeedback.type === 'success' ? <CheckCircle2 size={17} /> : <AlertCircle size={17} />}
+                                <span>{broadcastFeedback.message}</span>
+                            </div>
+                        )}
+
                         <div className="modal-actions-foot" style={{ flexWrap: 'wrap' }}>
                             <button
                                 type="button"
@@ -1162,7 +1181,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             </button>
                             <button
                                 type="button"
-                                className="adm-btn adm-btn-fulfill"
+                                className={`adm-btn ${confirmBroadcastSend ? 'adm-btn-accept' : 'adm-btn-fulfill'}`}
                                 disabled={sendingBroadcast || selectedRecipientEmails.length === 0}
                                 onClick={() => handleSendBroadcast('selected')}
                             >
@@ -1170,7 +1189,9 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                 <span>
                                     {sendingBroadcast
                                         ? 'Sending...'
-                                        : `Send to Selected (${selectedRecipientEmails.length})`}
+                                        : confirmBroadcastSend
+                                            ? `Confirm & Send Now (${selectedRecipientEmails.length})`
+                                            : `Send to Selected (${selectedRecipientEmails.length})`}
                                 </span>
                             </button>
                         </div>
