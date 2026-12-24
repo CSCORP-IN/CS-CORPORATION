@@ -1178,7 +1178,7 @@ app.post('/api/contact', publicFormRateLimiter, rejectBotHoneypot, verifyTurnsti
             console.error('Database write error (createEnquiry):', dbErr.message);
         }
 
-        // Trigger email dispatch to admin@cscorp.in and auto-confirmation to user
+        // Trigger email dispatch to support@cscorp.in and auto-confirmation to user
         sendContactEmail({
             name: name.trim(),
             email: email.trim(),

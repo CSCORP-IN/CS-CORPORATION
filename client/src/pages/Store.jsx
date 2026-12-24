@@ -240,7 +240,7 @@ const Store = () => {
                                 <span>CHAUDHARY &amp; SONS • DIGITAL SERVICES</span>
                             </div>
                             <h1 className="store-hero-title">
-                                CS <span>Store</span>
+                                Chaudhary<span>Store</span>
                             </h1>
                             <p className="store-hero-sub">
                                 Browse curated digital services, automation packages, and advisory deliverables. Submit a purchase request, pay via UPI QR once approved, and track fulfillment in real time.
@@ -351,7 +351,7 @@ const Store = () => {
                         {loadingProducts ? (
                             <div className="store-empty-box">
                                 <Sparkles size={32} className="animate-spin" color="#f97316" />
-                                <p>Loading CS Store services...</p>
+                                <p>Loading ChaudharyStore services...</p>
                             </div>
                         ) : filteredProducts.length === 0 ? (
                             <div className="store-empty-box">
@@ -359,7 +359,7 @@ const Store = () => {
                                 <h3>No digital services available yet</h3>
                                 <p>
                                     {products.length === 0
-                                        ? 'New digital services will appear here as soon as they are published in CS Store.'
+                                        ? 'New digital services will appear here as soon as they are published in ChaudharyStore.'
                                         : 'Try clearing your search or selecting another category.'}
                                 </p>
                                 {user?.role === 'admin' && products.length === 0 && (
@@ -499,13 +499,13 @@ const Store = () => {
                         ) : loadingOrders ? (
                             <div className="store-empty-box">
                                 <Sparkles size={32} className="animate-spin" color="#f97316" />
-                                <p>Loading your CS Store orders...</p>
+                                <p>Loading your ChaudharyStore orders...</p>
                             </div>
                         ) : orders.length === 0 ? (
                             <div className="store-empty-box">
                                 <Package size={42} color="#0284c7" />
                                 <h3>No orders placed yet</h3>
-                                <p>Request your first digital service from CS Store and track every step right here.</p>
+                                <p>Request your first digital service from ChaudharyStore and track every step right here.</p>
                                 <button
                                     type="button"
                                     className="btn-primary"

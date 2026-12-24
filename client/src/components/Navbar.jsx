@@ -174,10 +174,7 @@ const Navbar = () => {
                                     <NavLink to="/courses" onClick={() => setIsOpen(false)} className="dropdown-item-link">
                                         <div className="dropdown-item-icon"><GraduationCap size={18} /></div>
                                         <div className="dropdown-item-info">
-                                            <div className="dropdown-title-row">
-                                                <span className="dropdown-item-title">ChaudharyConnect</span>
-                                                <span className="live-pill-tag">Live</span>
-                                            </div>
+                                            <span className="dropdown-item-title">ChaudharyConnect</span>
                                             <span className="dropdown-item-desc">Live IBM Maximo Bootcamp</span>
                                         </div>
                                     </NavLink>
@@ -188,10 +185,7 @@ const Navbar = () => {
                                     <NavLink to="/store" onClick={() => setIsOpen(false)} className="dropdown-item-link">
                                         <div className="dropdown-item-icon"><ShoppingBag size={18} /></div>
                                         <div className="dropdown-item-info">
-                                            <div className="dropdown-title-row">
-                                                <span className="dropdown-item-title">CS Store</span>
-                                                <span className="live-pill-tag">New</span>
-                                            </div>
+                                            <span className="dropdown-item-title">ChaudharyStore</span>
                                             <span className="dropdown-item-desc">Digital Services &amp; UPI QR Orders</span>
                                         </div>
                                     </NavLink>
@@ -237,10 +231,7 @@ const Navbar = () => {
                                             <NavLink to="/khatakit" onClick={() => setIsOpen(false)} className="dropdown-item-link">
                                                 <div className="dropdown-item-icon"><Wallet size={18} /></div>
                                                 <div className="dropdown-item-info">
-                                                    <div className="dropdown-title-row">
-                                                        <span className="dropdown-item-title">ChaudharyKhataKit</span>
-                                                        <span className="live-pill-tag">Personal</span>
-                                                    </div>
+                                                    <span className="dropdown-item-title">ChaudharyKhataKit</span>
                                                     <span className="dropdown-item-desc">My Card EMIs, Statements &amp; Expense Manager</span>
                                                 </div>
                                             </NavLink>
@@ -251,10 +242,7 @@ const Navbar = () => {
                                             <NavLink to="/cslocker" onClick={() => setIsOpen(false)} className="dropdown-item-link">
                                                 <div className="dropdown-item-icon"><FolderLock size={18} /></div>
                                                 <div className="dropdown-item-info">
-                                                    <div className="dropdown-title-row">
-                                                        <span className="dropdown-item-title">Chaudhary CS Locker</span>
-                                                        <span className="live-pill-tag">Vault</span>
-                                                    </div>
+                                                    <span className="dropdown-item-title">ChaudharyVault</span>
                                                     <span className="dropdown-item-desc">Centralized Document Management &amp; GridFS Vault</span>
                                                 </div>
                                             </NavLink>
@@ -293,11 +281,11 @@ const Navbar = () => {
                                             style={{ background: 'rgba(234, 88, 12, 0.08)', color: '#ea580c', border: '1px solid rgba(234, 88, 12, 0.25)' }}
                                         >
                                             <Sliders size={14} />
-                                            <span>Customize Workspace &amp; Menu</span>
+                                            <span>Customize Menu</span>
                                         </button>
                                         <NavLink to="/profile" onClick={() => setIsOpen(false)} className="auth-profile-nav-btn">
                                             <User size={14} />
-                                            <span>My Profile &amp; Orders</span>
+                                            <span>Profile &amp; Orders</span>
                                         </NavLink>
                                         {user?.role === 'admin' && (
                                             <NavLink to="/admin" onClick={() => setIsOpen(false)} className="auth-admin-btn">

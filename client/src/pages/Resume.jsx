@@ -49,8 +49,8 @@ const Resume = () => {
                     </div>
 
                     <div className="resume-contact-col">
-                        <a href="mailto:admin@cscorp.in" className="contact-link">
-                            <Mail size={14} className="contact-icon" /> admin@cscorp.in
+                        <a href="mailto:support@cscorp.in" className="contact-link">
+                            <Mail size={14} className="contact-icon" /> support@cscorp.in
                         </a>
                         <span className="contact-link">
                             <MapPin size={14} className="contact-icon" /> India (Open to Remote & Global)

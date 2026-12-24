@@ -88,7 +88,7 @@ const buildUpiUri = ({ upiId, payeeName, amount, orderNumber }) => {
         pn: (payeeName || 'Chaudhary & Sons').trim(),
         am: Number(amount || 0).toFixed(2),
         cu: 'INR',
-        tn: `CS Store ${orderNumber}`
+        tn: `ChaudharyStore ${orderNumber}`
     });
     return `upi://pay?${params.toString()}`;
 };
@@ -430,7 +430,7 @@ router.post('/admin/products', requireAdmin, async (req, res) => {
             createdBy: req.authUser.email
         });
 
-        return res.status(201).json({ success: true, message: 'Service added to CS Store!', product });
+        return res.status(201).json({ success: true, message: 'Service added to ChaudharyStore!', product });
     } catch (err) {
         console.error('Error creating store product:', err.message);
         return res.status(500).json({ success: false, message: 'Failed to add service.' });

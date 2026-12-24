@@ -338,7 +338,7 @@ const Admin = () => {
                         onClick={() => setActiveTab('store_products')}
                     >
                         <ShoppingBag size={16} />
-                        <span className="tab-label-full">CS Store &amp; UPI QR</span>
+                        <span className="tab-label-full">ChaudharyStore &amp; UPI QR</span>
                         <span className="tab-label-short">Store</span>
                     </button>
                     <button

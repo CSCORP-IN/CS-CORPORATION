@@ -112,7 +112,7 @@ const PrivacyPolicy = () => {
                         <ul className="privacy-bullet-list">
                             <li>You can edit or permanently delete your documents from CS Locker at any time.</li>
                             <li>You can export or clear your KhataKit financial records from the settings menu.</li>
-                            <li>To request complete deletion of your account and all associated data, you may email us directly at <a href="mailto:admin@cscorp.in">admin@cscorp.in</a>.</li>
+                            <li>To request complete deletion of your account and all associated data, you may email us directly at <a href="mailto:support@cscorp.in">support@cscorp.in</a>.</li>
                         </ul>
                     </section>
 
@@ -133,7 +133,7 @@ const PrivacyPolicy = () => {
                             <div>
                                 <strong>CS Corporation (Chaudhary &amp; Sons Corporation)</strong>
                                 <br />
-                                Email: <a href="mailto:admin@cscorp.in">admin@cscorp.in</a>
+                                Email: <a href="mailto:support@cscorp.in">support@cscorp.in</a>
                                 <br />
                                 Website: <a href="https://cscorp.in" target="_blank" rel="noopener noreferrer">https://cscorp.in</a>
                             </div>

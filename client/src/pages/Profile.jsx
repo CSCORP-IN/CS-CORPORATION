@@ -391,12 +391,12 @@ const Profile = () => {
                     <div className="profile-tab-content animate-fade-in">
                         <div className="tab-section-header">
                             <div>
-                                <h2>CS Store Orders ({storeOrders.length})</h2>
+                                <h2>ChaudharyStore Orders ({storeOrders.length})</h2>
                                 <p>Track your Order Requests, complete UPI QR payments once accepted, and view fulfilled deliveries.</p>
                             </div>
                             <Link to="/store" className="btn-primary post-new-btn">
                                 <ShoppingBag size={16} />
-                                <span>Browse CS Store</span>
+                                <span>Browse ChaudharyStore</span>
                             </Link>
                         </div>
 
@@ -421,10 +421,10 @@ const Profile = () => {
                             <div className="empty-tab-box glass-card">
                                 <Package size={44} className="empty-icon-amber" />
                                 <h3>No store orders yet</h3>
-                                <p>Explore digital services on CS Store and submit a purchase request anytime.</p>
+                                <p>Explore digital services on ChaudharyStore and submit a purchase request anytime.</p>
                                 <Link to="/store" className="btn-primary mt-2">
                                     <ShoppingBag size={16} />
-                                    <span>Visit CS Store</span>
+                                    <span>Visit ChaudharyStore</span>
                                 </Link>
                             </div>
                         )}

@@ -10,7 +10,7 @@ import './WorkspacePreferencesModal.css';
 export const AVAILABLE_MODULES = [
     {
         id: 'store',
-        title: 'CS Store (Services)',
+        title: 'ChaudharyStore',
         tag: 'Digital Services',
         desc: 'Request curated digital services, pay via UPI QR once approved & track fulfillment.',
         icon: ShoppingBag,
@@ -28,7 +28,7 @@ export const AVAILABLE_MODULES = [
     },
     {
         id: 'cslocker',
-        title: 'Chaudhary CS Locker',
+        title: 'ChaudharyVault',
         tag: 'Document Vault',
         desc: 'Encrypted document management system backed by MongoDB GridFS & in-app preview.',
         icon: FolderLock,

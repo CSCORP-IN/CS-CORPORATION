@@ -625,7 +625,7 @@ const buildStoreEmailShell = ({ badgeText, badgeColor, title, subtitle, bodyHtml
     const safeBadge = escapeHtml(badgeText);
     const safeTitle = escapeHtml(title);
     const safeSub = escapeHtml(subtitle);
-    const safeFooter = escapeHtml(footerText || 'Chaudhary & Sons • CS Store Order Engine');
+    const safeFooter = escapeHtml(footerText || 'Chaudhary & Sons • ChaudharyStore Order Engine');
 
     return `
         <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
@@ -716,18 +716,18 @@ export const sendStoreOrderRequestedEmails = async (order) => {
     // 1. Alert Admin
     await safeDispatchStoreEmail({
         toEmail: adminEmail,
-        toName: 'CS Store Admin',
+        toName: 'ChaudharyStore Admin',
         subject: `🛒 [New Order Request] ${order.orderNumber} — ${order.productTitle} (${formatInr(order.totalAmount)})`,
         html: buildStoreEmailShell({
             badgeText: 'New Order Request',
             badgeColor: '#f97316',
             title: `Order Requested: ${order.orderNumber}`,
             subtitle: `Received on ${timestamp} IST`,
-            bodyHtml: `<p>A new digital service purchase request has arrived on <strong>CS Store</strong>. Review and Accept or Reject it from Admin Order Management.</p>${renderOrderSummaryCard(order)}${noteHtml}`,
+            bodyHtml: `<p>A new digital service purchase request has arrived on <strong>ChaudharyStore</strong>. Review and Accept or Reject it from Admin Order Management.</p>${renderOrderSummaryCard(order)}${noteHtml}`,
             ctaLabel: 'Open Admin Order Management',
             ctaUrl: `${frontendUrl}/admin`
         }),
-        text: `New CS Store Order Request: ${order.orderNumber} for ${order.productTitle} (${formatInr(order.totalAmount)}) by ${order.userName} (${order.userEmail}). Review at ${frontendUrl}/admin`,
+        text: `New ChaudharyStore Order Request: ${order.orderNumber} for ${order.productTitle} (${formatInr(order.totalAmount)}) by ${order.userName} (${order.userEmail}). Review at ${frontendUrl}/admin`,
         replyTo: { email: order.userEmail, name: order.userName || order.userEmail },
         logLabel: 'Store Order Requested (Admin)'
     });
@@ -742,7 +742,7 @@ export const sendStoreOrderRequestedEmails = async (order) => {
             badgeColor: '#f97316',
             title: 'Your Order Request Has Been Received!',
             subtitle: `Order ${order.orderNumber} • Status: Order Requested`,
-            bodyHtml: `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>We have received your purchase request on <strong>CS Store</strong>. Our team will review it shortly. Once accepted, you will see the <strong>Pay via UPI QR</strong> option directly in your orders.</p>${renderOrderSummaryCard(order)}`,
+            bodyHtml: `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>We have received your purchase request on <strong>ChaudharyStore</strong>. Our team will review it shortly. Once accepted, you will see the <strong>Pay via UPI QR</strong> option directly in your orders.</p>${renderOrderSummaryCard(order)}`,
             ctaLabel: 'Track My Order',
             ctaUrl: `${frontendUrl}/store`
         }),
@@ -770,9 +770,9 @@ export const sendStoreOrderDecisionEmail = async (order) => {
             title: accepted ? `Order ${order.orderNumber} Accepted!` : `Order ${order.orderNumber} Was Rejected`,
             subtitle: accepted ? 'Complete UPI QR payment to begin fulfillment' : 'Your purchase request could not be accepted',
             bodyHtml: accepted
-                ? `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Great news! Your order request has been <strong>Accepted</strong>. Please open <strong>CS Store → My Orders</strong> (or your Profile) to scan the UPI QR code and submit your UTR number.</p>${renderOrderSummaryCard(order)}${noteBlock}`
+                ? `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Great news! Your order request has been <strong>Accepted</strong>. Please open <strong>ChaudharyStore → My Orders</strong> (or your Profile) to scan the UPI QR code and submit your UTR number.</p>${renderOrderSummaryCard(order)}${noteBlock}`
                 : `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Unfortunately, your order request for <strong>${escapeHtml(order.productTitle)}</strong> could not be accepted at this time.</p>${renderOrderSummaryCard(order)}${noteBlock}`,
-            ctaLabel: accepted ? 'Pay Now via UPI QR' : 'View CS Store',
+            ctaLabel: accepted ? 'Pay Now via UPI QR' : 'View ChaudharyStore',
             ctaUrl: `${frontendUrl}/store`
         }),
         text: accepted
@@ -794,7 +794,7 @@ export const sendStorePaymentSubmittedEmail = async (order) => {
 
     await safeDispatchStoreEmail({
         toEmail: adminEmail,
-        toName: 'CS Store Admin',
+        toName: 'ChaudharyStore Admin',
         subject: `💳 [Verify UPI Payment] ${order.orderNumber} — UTR ${order.paymentUtr}`,
         html: buildStoreEmailShell({
             badgeText: 'UPI Payment Submitted',
@@ -859,7 +859,7 @@ export const sendStoreOrderFulfilledEmail = async (order) => {
             badgeText: 'Order Fulfilled',
             badgeColor: '#10b981',
             title: `Your Order ${order.orderNumber} Is Fulfilled!`,
-            subtitle: 'Thank you for ordering from CS Store',
+            subtitle: 'Thank you for ordering from ChaudharyStore',
             bodyHtml: `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Your digital service order has been completed and fulfilled! You can access your delivery details below or anytime in your Orders dashboard.</p>${renderOrderSummaryCard(order)}${deliveryBlock}`,
             ctaLabel: 'View My Completed Orders',
             ctaUrl: `${frontendUrl}/store`

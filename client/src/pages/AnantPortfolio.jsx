@@ -611,7 +611,7 @@ const AnantPortfolio = () => {
                             <p className="ap-form-success">✅ Message sent successfully! Anant will respond promptly.</p>
                         )}
                         {contactStatus === 'error' && (
-                            <p className="ap-form-error">❌ Unable to send message. Please email directly at <strong>admin@cscorp.in</strong>.</p>
+                            <p className="ap-form-error">❌ Unable to send message. Please email directly at <strong>support@cscorp.in</strong>.</p>
                         )}
                     </form>
                 </div>

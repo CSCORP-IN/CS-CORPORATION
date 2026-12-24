@@ -99,7 +99,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 pa: upiSettings.upiId.trim(),
                 pn: (upiSettings.payeeName || 'Chaudhary & Sons').trim(),
                 cu: 'INR',
-                tn: 'CS Store Payment'
+                tn: 'ChaudharyStore Payment'
             });
             try {
                 const url = await QRCode.toDataURL(`upi://pay?${params.toString()}`, { width: 200, margin: 2 });
@@ -420,7 +420,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     };
 
     const handleDeleteProduct = async (prod) => {
-        if (!window.confirm(`Delete "${prod.title}" from CS Store? Existing orders will remain intact.`)) return;
+        if (!window.confirm(`Delete "${prod.title}" from ChaudharyStore? Existing orders will remain intact.`)) return;
         const id = prod.id || prod._id;
         try {
             const res = await fetch(`${API_BASE_URL}/api/store/admin/products/${id}`, {
@@ -449,7 +449,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                     <div className="mod-section-header">
                         <div className="section-title-wrap">
                             <PackageCheck size={19} style={{ color: '#ea580c' }} />
-                            <h2>CS Store Order Management ({counts.all})</h2>
+                            <h2>ChaudharyStore Order Management ({counts.all})</h2>
                         </div>
                         <button
                             type="button"
@@ -691,7 +691,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             </div>
                             <Link to="/store" className="adm-btn adm-btn-secondary" style={{ textDecoration: 'none' }}>
                                 <ExternalLink size={14} />
-                                <span>Preview CS Store</span>
+                                <span>Preview ChaudharyStore</span>
                             </Link>
                         </div>
 
@@ -780,7 +780,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                         ) : products.length === 0 ? (
                             <div className="empty-panel glass-card">
                                 <ShoppingBag size={36} color="#ea580c" />
-                                <p>No digital services added yet. Click "Add New Service" to publish your first listing on CS Store.</p>
+                                <p>No digital services added yet. Click "Add New Service" to publish your first listing on ChaudharyStore.</p>
                             </div>
                         ) : (
                             <div className="adm-products-grid">
@@ -855,7 +855,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 <div className="modal-backdrop-blur animate-fade-in" onClick={() => setShowProductModal(false)}>
                     <div className="modal-glass-card glass-card" onClick={(e) => e.stopPropagation()}>
                         <div className="modal-head">
-                            <h2>{editingProduct ? 'Edit Digital Service' : 'Add Digital Service to CS Store'}</h2>
+                            <h2>{editingProduct ? 'Edit Digital Service' : 'Add Digital Service to ChaudharyStore'}</h2>
                             <button type="button" className="modal-close-icon" onClick={() => setShowProductModal(false)}>
                                 <X size={20} />
                             </button>
@@ -957,7 +957,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                         value={productForm.visibility}
                                         onChange={(e) => setProductForm({ ...productForm, visibility: e.target.value })}
                                     >
-                                        <option value="active">Live on CS Store</option>
+                                        <option value="active">Live on ChaudharyStore</option>
                                         <option value="coming_soon">Coming Soon</option>
                                         <option value="hidden">Hidden (Draft)</option>
                                     </select>

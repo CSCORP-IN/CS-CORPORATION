@@ -194,7 +194,7 @@ const Home = () => {
     // Email Copy Toast State
     const [copiedEmail, setCopiedEmail] = useState(false);
     const copyEmailToClipboard = () => {
-        navigator.clipboard.writeText("admin@cscorp.in");
+        navigator.clipboard.writeText("support@cscorp.in");
         setCopiedEmail(true);
         setTimeout(() => setCopiedEmail(false), 2500);
     };
@@ -747,7 +747,7 @@ const Home = () => {
 
                             <div className="portal-contact-actions">
                                 <a 
-                                    href="mailto:admin@cscorp.in?subject=Enterprise%20Architecture%20Inquiry" 
+                                    href="mailto:support@cscorp.in?subject=Enterprise%20Architecture%20Inquiry" 
                                     className="cyber-btn cyber-btn-primary portal-btn"
                                 >
                                     <Mail size={18} />
@@ -756,7 +756,7 @@ const Home = () => {
 
                                 <button onClick={copyEmailToClipboard} className="cyber-btn cyber-btn-secondary portal-btn">
                                     {copiedEmail ? <Check size={18} color="#10b981" /> : <Copy size={18} />}
-                                    <span>{copiedEmail ? 'Email Copied!' : 'admin@cscorp.in'}</span>
+                                    <span>{copiedEmail ? 'Email Copied!' : 'support@cscorp.in'}</span>
                                 </button>
                             </div>
 

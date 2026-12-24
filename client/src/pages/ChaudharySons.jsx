@@ -54,7 +54,7 @@ const ChaudharySons = () => {
     }, [currentText, isDeleting, currentRoleIndex, typingSpeed]);
 
     const copyEmail = () => {
-        navigator.clipboard.writeText("admin@cscorp.in");
+        navigator.clipboard.writeText("support@cscorp.in");
         setCopiedEmail(true);
         setTimeout(() => setCopiedEmail(false), 2500);
     };
@@ -415,7 +415,7 @@ const ChaudharySons = () => {
                                 <Mail size={20} color="#f97316" />
                                 <div>
                                     <small>PRIMARY CONTACT EMAIL</small>
-                                    <strong>admin@cscorp.in</strong>
+                                    <strong>support@cscorp.in</strong>
                                 </div>
                                 <button className="cs-copy-btn" onClick={copyEmail}>
                                     {copiedEmail ? <Check size={16} color="#10b981" /> : <Copy size={16} />}
@@ -484,7 +484,7 @@ const ChaudharySons = () => {
                             <p className="cs-form-success">✅ Thank you! Your message has been sent successfully. We'll be in touch soon.</p>
                         )}
                         {contactStatus === 'error' && (
-                            <p className="cs-form-error">❌ Unable to submit right now. Please reach out directly to <strong>admin@cscorp.in</strong>.</p>
+                            <p className="cs-form-error">❌ Unable to submit right now. Please reach out directly to <strong>support@cscorp.in</strong>.</p>
                         )}
                     </form>
                 </div>

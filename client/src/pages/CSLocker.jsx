@@ -712,12 +712,12 @@ const CSLocker = () => {
                     <div className="csl-header-text">
                         <div className="csl-user-badge">
                             <User size={11} />
-                            <span>{userDisplayName}&apos;s Locker</span>
+                            <span>{userDisplayName}&apos;s Vault</span>
                         </div>
                         <h1 className="csl-title">
-                            Chaudhary <span className="csl-accent">CS Locker</span>
+                            Chaudhary<span className="csl-accent">Vault</span>
                         </h1>
-                        <p className="csl-subtitle">Personal Digital Document Locker</p>
+                        <p className="csl-subtitle">Personal Digital Document Vault</p>
                     </div>
                 </div>
 

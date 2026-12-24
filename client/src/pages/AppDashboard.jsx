@@ -161,7 +161,7 @@ const AppDashboard = () => {
                 {isModuleActive('cslocker') && (
                     <Link to="/cslocker" className="quick-action-chip amber">
                         <FolderLock size={15} />
-                        <span>CS Locker</span>
+                        <span>ChaudharyVault</span>
                     </Link>
                 )}
                 {isModuleActive('articles') && (
@@ -185,7 +185,7 @@ const AppDashboard = () => {
                 {isModuleActive('store') && (
                     <Link to="/store" className="quick-action-chip orange">
                         <ShoppingBag size={15} />
-                        <span>CS Store</span>
+                        <span>ChaudharyStore</span>
                     </Link>
                 )}
             </div>
@@ -201,7 +201,7 @@ const AppDashboard = () => {
                                     <ShoppingBag size={18} />
                                 </div>
                                 <div>
-                                    <h3>CS Store &amp; Orders</h3>
+                                    <h3>ChaudharyStore &amp; Orders</h3>
                                     <span className="card-sub-tag">Digital Services &amp; UPI QR Orders</span>
                                 </div>
                             </div>
@@ -318,7 +318,7 @@ const AppDashboard = () => {
                                     <FolderLock size={18} />
                                 </div>
                                 <div>
-                                    <h3>Chaudhary CS Locker</h3>
+                                    <h3>ChaudharyVault</h3>
                                     <span className="card-sub-tag">Secure Document Vault</span>
                                 </div>
                             </div>
