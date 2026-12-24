@@ -52,7 +52,7 @@ const AppDashboard = () => {
         try {
             // 1. Fetch KhataKit summary if module active
             if (isModuleActive('khatakit')) {
-                const khataRes = await fetch(`${API_BASE_URL}/khatakit?month=${currentMonth}`, {
+                const khataRes = await fetch(`${API_BASE_URL}/api/khatakit?month=${currentMonth}`, {
                     headers: getAuthHeaders({ 'X-User-Id': userKey })
                 });
                 if (khataRes.ok) {
@@ -67,7 +67,7 @@ const AppDashboard = () => {
 
             // 2. Fetch CS Locker summary if module active
             if (isModuleActive('cslocker')) {
-                const lockRes = await fetch(`${API_BASE_URL}/cslocker/stats`, {
+                const lockRes = await fetch(`${API_BASE_URL}/api/cslocker/stats`, {
                     headers: getAuthHeaders({ 'X-User-Id': userKey })
                 });
                 if (lockRes.ok) {

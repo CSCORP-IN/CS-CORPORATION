@@ -7,6 +7,7 @@ import {
     Copy, Check, FileText, Download, Building, Star
 } from 'lucide-react';
 import API_BASE_URL from '../config';
+import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
 import './AnantPortfolio.css';
 
 const AnantPortfolio = () => {
@@ -15,6 +16,9 @@ const AnantPortfolio = () => {
     const [activeTab, setActiveTab] = useState('delhivery');
     const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
     const [contactStatus, setContactStatus] = useState(null);
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+    const [honeypot, setHoneypot] = useState('');
 
     // Typewriter Rotating Roles for Anant
     const roles = [
@@ -73,16 +77,20 @@ const AnantPortfolio = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     ...contactForm,
-                    subject: contactForm.subject ? `[Anant Supply Chain Portfolio] ${contactForm.subject}` : '[Anant Supply Chain Portfolio] Direct Message'
+                    subject: contactForm.subject ? `[Anant Supply Chain Portfolio] ${contactForm.subject}` : '[Anant Supply Chain Portfolio] Direct Message',
+                    turnstileToken,
+                    website_url: honeypot
                 })
             });
             const data = await response.json().catch(() => ({}));
             if (response.ok && data.success !== false) {
                 setContactStatus('success');
                 setContactForm({ name: '', email: '', subject: '', message: '' });
+                setTurnstileResetKey((k) => k + 1);
                 setTimeout(() => setContactStatus(null), 4000);
             } else {
                 setContactStatus('error');
+                setTurnstileResetKey((k) => k + 1);
                 setTimeout(() => setContactStatus(null), 5000);
             }
         } catch (err) {
@@ -593,6 +601,8 @@ const AnantPortfolio = () => {
                                 onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
                             />
                         </div>
+                        <BotHoneypot value={honeypot} onChange={setHoneypot} />
+                        <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
                         <button type="submit" className="ap-submit-btn" disabled={contactStatus === 'submitting'}>
                             <span>{contactStatus === 'submitting' ? 'Sending...' : 'Send Direct Message'}</span>
                             <ArrowRight size={16} />

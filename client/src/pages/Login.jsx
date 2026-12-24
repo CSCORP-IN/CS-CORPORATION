@@ -6,6 +6,7 @@ import {
     ArrowRight, ShieldCheck, CheckCircle2, RotateCw, ArrowLeft, KeyRound, Globe
 } from 'lucide-react';
 import Logo from '../components/Logo';
+import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
 import './Login.css';
 
 const Login = () => {
@@ -40,6 +41,9 @@ const Login = () => {
 
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+    const [honeypot, setHoneypot] = useState('');
     const { login, signup, verifyOtp, resendOtp, forgotPassword, verifyResetOtp, resetPassword } = useAuth();
 
     // Countdown timer for Resend OTP
@@ -73,7 +77,10 @@ const Login = () => {
 
         try {
             if (isLogin) {
-                const res = await login(formData.username, formData.password);
+                const res = await login(formData.username, formData.password, {
+                    turnstileToken,
+                    website_url: honeypot
+                });
                 if (res.success) {
                     const target = redirectUrl
                         ? (redirectUrl.startsWith('/') ? redirectUrl : `/${redirectUrl}`)
@@ -87,6 +94,7 @@ const Login = () => {
                     setInfoMessage(res.message || 'Please enter the 6-digit OTP sent to your email.');
                 } else {
                     setError(res.message || 'Invalid username or password');
+                    setTurnstileResetKey((k) => k + 1);
                 }
             } else {
                 if (!validateEmail(formData.username)) {
@@ -103,7 +111,9 @@ const Login = () => {
                     lastName: formData.lastName,
                     email: formData.username,
                     password: formData.password,
-                    phone: formData.phone
+                    phone: formData.phone,
+                    turnstileToken,
+                    website_url: honeypot
                 });
 
                 if (res.success) {
@@ -113,6 +123,7 @@ const Login = () => {
                     setInfoMessage(res.message || 'A 6-digit OTP has been sent to your email.');
                 } else {
                     setError(res.message || 'Registration failed');
+                    setTurnstileResetKey((k) => k + 1);
                 }
             }
         } catch (err) {
@@ -208,7 +219,7 @@ const Login = () => {
 
         setLoading(true);
         try {
-            const res = await forgotPassword(trimmed);
+            const res = await forgotPassword(trimmed, { turnstileToken, website_url: honeypot });
             if (res.success) {
                 setForgotEmail(res.email || trimmed);
                 setForgotStep('otp');
@@ -216,6 +227,7 @@ const Login = () => {
                 setInfoMessage(res.message || 'A 6-digit OTP has been sent to your registered email.');
             } else {
                 setError(res.message || 'No account found with this email address.');
+                setTurnstileResetKey((k) => k + 1);
             }
         } catch (err) {
             setError('Server connection error. Please try again.');
@@ -368,6 +380,7 @@ const Login = () => {
                         {/* STEP 1: Enter Registered Email */}
                         {forgotStep === 'email' && (
                             <form className="auth-actual-form" style={{ width: '100%' }} onSubmit={handleForgotSendOtp}>
+                                <BotHoneypot value={honeypot} onChange={setHoneypot} />
                                 <div className="auth-input-group">
                                     <label>Registered Email / Username</label>
                                     <div className="auth-field-box">
@@ -382,6 +395,8 @@ const Login = () => {
                                         />
                                     </div>
                                 </div>
+
+                                <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
 
                                 <button type="submit" className="btn-primary auth-submit-btn" disabled={loading}>
                                     {loading ? 'Checking & Sending OTP...' : (
@@ -631,6 +646,9 @@ const Login = () => {
                                 </div>
                             </div>
 
+                            <BotHoneypot value={honeypot} onChange={setHoneypot} />
+                            <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
+
                             <button type="submit" className="btn-primary auth-submit-btn" disabled={loading}>
                                 {loading ? 'Processing...' : (
                                     <>
@@ -657,7 +675,7 @@ const Login = () => {
                                 <button
                                     type="button"
                                     className="switch-link-btn"
-                                    onClick={() => { setIsLogin(!isLogin); setError(''); setInfoMessage(''); }}
+                                    onClick={() => { setIsLogin(!isLogin); setError(''); setInfoMessage(''); setTurnstileResetKey((k) => k + 1); }}
                                 >
                                     {isLogin ? 'Create one now' : 'Sign in here'}
                                 </button>

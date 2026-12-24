@@ -113,12 +113,12 @@ export const AuthProvider = ({ children }) => {
         } catch (e) {}
     };
 
-    const login = async (username, password) => {
+    const login = async (username, password, security = {}) => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/login`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, password })
+                body: JSON.stringify({ username, password, ...security })
             });
             const data = await response.json();
             if (data.success && data.token) {
@@ -230,8 +230,8 @@ export const AuthProvider = ({ children }) => {
         return { success: false, message: fallbackErrorMsg };
     };
 
-    const forgotPassword = async (email) => {
-        return await postAuthApi('/api/forgot-password', { email }, 'Server connection error while sending OTP');
+    const forgotPassword = async (email, security = {}) => {
+        return await postAuthApi('/api/forgot-password', { email, ...security }, 'Server connection error while sending OTP');
     };
 
     const verifyResetOtp = async (email, otp) => {

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
 import API_BASE_URL from '../config';
 import Logo from '../components/Logo';
+import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
 import { 
     Music, Wand2, Cake, Heart, Utensils, RotateCcw, 
     Send, Share2, Link as LinkIcon, Sparkles,
@@ -24,6 +25,9 @@ export default function ThankYou() {
     const [wishName, setWishName] = useState('');
     const [wishMsg, setWishMsg] = useState('');
     const [isSubmittingWish, setIsSubmittingWish] = useState(false);
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+    const [honeypot, setHoneypot] = useState('');
 
     // Cartoon Mascot & Cake Ceremony States
     // Stages: 'entering' | 'blowing' | 'slicing' | 'celebrating'
@@ -448,12 +452,16 @@ export default function ThankYou() {
             const res = await fetch(`${API_BASE_URL}/api/thankyou/wish`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, message: msg })
+                body: JSON.stringify({ name, message: msg, turnstileToken, website_url: honeypot })
             });
             const data = await res.json();
-            if (data.success && data.wish) {
+            if (res.ok && data.success && data.wish) {
                 setWishes(prev => [data.wish, ...prev.filter(w => w.id !== newWishItem.id)]);
+            } else if (!res.ok) {
+                setWishes(prev => prev.filter(w => w.id !== newWishItem.id));
+                triggerToast(data.message || 'Verification required before posting wish.');
             }
+            setTurnstileResetKey((k) => k + 1);
         } catch (err) {} finally {
             setIsSubmittingWish(false);
         }
@@ -821,6 +829,7 @@ export default function ThankYou() {
                                     <MessageCircle size={16} /> Wish Board for Ankit Chaudhary
                                 </h3>
                                 <form onSubmit={handlePostWish} className="thankyou-wall-input-bar">
+                                    <BotHoneypot value={honeypot} onChange={setHoneypot} />
                                     <input 
                                         type="text" 
                                         value={wishName}
@@ -842,6 +851,7 @@ export default function ThankYou() {
                                         <Send size={16} />
                                     </button>
                                 </form>
+                                <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
 
                                 <div className="thankyou-wishes-feed">
                                     {wishes && wishes.length > 0 ? (

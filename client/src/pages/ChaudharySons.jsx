@@ -7,12 +7,16 @@ import {
     Terminal, Database, Send, Copy, Check, Star, HeartHandshake, Landmark
 } from 'lucide-react';
 import API_BASE_URL from '../config';
+import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
 import './ChaudharySons.css';
 
 const ChaudharySons = () => {
     const [copiedEmail, setCopiedEmail] = useState(false);
     const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
     const [contactStatus, setContactStatus] = useState(null);
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+    const [honeypot, setHoneypot] = useState('');
 
     // Typewriter Rotating Tagline
     const roles = [
@@ -64,16 +68,20 @@ const ChaudharySons = () => {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     ...contactForm,
-                    subject: contactForm.subject ? `[Chaudhary & Sons Parent Portal] ${contactForm.subject}` : '[Chaudhary & Sons Parent Portal] General Inquiry'
+                    subject: contactForm.subject ? `[Chaudhary & Sons Parent Portal] ${contactForm.subject}` : '[Chaudhary & Sons Parent Portal] General Inquiry',
+                    turnstileToken,
+                    website_url: honeypot
                 })
             });
             const data = await response.json().catch(() => ({}));
             if (response.ok && data.success !== false) {
                 setContactStatus('success');
                 setContactForm({ name: '', email: '', subject: '', message: '' });
+                setTurnstileResetKey((k) => k + 1);
                 setTimeout(() => setContactStatus(null), 4000);
             } else {
                 setContactStatus('error');
+                setTurnstileResetKey((k) => k + 1);
                 setTimeout(() => setContactStatus(null), 5000);
             }
         } catch (err) {
@@ -466,6 +474,8 @@ const ChaudharySons = () => {
                                 onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })}
                             />
                         </div>
+                        <BotHoneypot value={honeypot} onChange={setHoneypot} />
+                        <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
                         <button type="submit" className="cs-submit-btn" disabled={contactStatus === 'submitting'}>
                             <Send size={16} />
                             <span>{contactStatus === 'submitting' ? 'Sending...' : 'Send Message'}</span>

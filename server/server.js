@@ -25,6 +25,16 @@ import { initMySQL, isMySQLConnected, getMySQLStatus } from './db/mysql.js';
 import { runMongoToMysqlMigrationIfNeeded, getMigrationStatus } from './db/mongoToMysqlMigration.js';
 import { signAuthToken, requireAuth, requireAdmin, isRequestFromAdmin } from './middleware/auth.js';
 import {
+    botShieldMiddleware,
+    pageBurstRateLimiter,
+    recordNotFoundStrike,
+    rejectBotHoneypot,
+    verifyTurnstileMiddleware,
+    getTurnstileSiteKey,
+    isTurnstileEnabled,
+    getBotShieldStats
+} from './middleware/botShield.js';
+import {
     findUserByEmail,
     findUserById,
     findUserByLoginIdentifier,
@@ -122,6 +132,10 @@ const corsOptions = {
 app.use(cors(corsOptions));
 app.use(express.json({ limit: '2mb' }));
 
+// Smart Anti-Bot Shield (bad scanner UAs, exploit trap paths, auto-temp-ban, burst scraper limiter)
+app.use(botShieldMiddleware);
+app.use(pageBurstRateLimiter);
+
 // Rate Limiters (Brute-Force, Spam & DoS Protection — express-rate-limit v8+)
 const globalApiRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -210,10 +224,21 @@ app.get(['/health', '/api/health'], async (req, res) => {
                 },
                 migration: getMigrationStatus()
             };
+            basePayload.botShield = getBotShieldStats();
         }
     } catch {}
 
     return res.status(200).json(basePayload);
+});
+
+// Public client security config (exposes only public Turnstile site key when Turnstile is active)
+app.get('/api/security/config', (req, res) => {
+    const enabled = isTurnstileEnabled();
+    return res.status(200).json({
+        success: true,
+        turnstileEnabled: enabled,
+        turnstileSiteKey: enabled ? getTurnstileSiteKey() : ''
+    });
 });
 
 // Agent-readiness discovery endpoints (/.well-known/mcp/server-card.json, /robots.txt, /sitemap.xml, /llms.txt)
@@ -272,7 +297,7 @@ app.use((req, res, next) => {
         console.log(`${new Date().toISOString()} - ${req.method} ${safeUrl} [${res.statusCode}] - ${duration}ms`);
         if ((req.method === 'POST' || req.method === 'PUT') && req.body && typeof req.body === 'object') {
             const safeBody = { ...req.body };
-            for (const key of ['password', 'newPassword', 'currentPassword', 'otp', 'token']) {
+            for (const key of ['password', 'newPassword', 'currentPassword', 'otp', 'token', 'turnstileToken', 'cf-turnstile-response']) {
                 if (safeBody[key] !== undefined) safeBody[key] = '****';
             }
             console.log('Body:', safeBody);
@@ -383,7 +408,7 @@ const upload = multer({
 // Routes
 
 // Signup (Initiates OTP Verification)
-app.post('/api/signup', authRateLimiter, async (req, res) => {
+app.post('/api/signup', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     const { firstName, lastName, email, password, phone } = req.body;
     const cleanEmail = (email || '').trim().toLowerCase();
 
@@ -540,7 +565,7 @@ app.post('/api/resend-otp', authRateLimiter, async (req, res) => {
 // ==========================================
 
 // Step 1: Request Password Reset OTP
-app.post('/api/forgot-password', authRateLimiter, async (req, res) => {
+app.post('/api/forgot-password', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     const { email } = req.body;
     const cleanInput = (email || '').trim().toLowerCase();
 
@@ -674,7 +699,7 @@ app.post('/api/reset-password', otpVerifyRateLimiter, async (req, res) => {
 });
 
 // Login
-app.post('/api/login', authRateLimiter, async (req, res) => {
+app.post('/api/login', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     const { username, password } = req.body;
     try {
         const user = await findUserByLoginIdentifier(username);
@@ -1121,7 +1146,7 @@ app.put('/api/user/change-password', requireAuth, async (req, res) => {
 });
 
 // Contact Form Route (Connect with us & general inquiries)
-app.post('/api/contact', publicFormRateLimiter, async (req, res) => {
+app.post('/api/contact', publicFormRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     try {
         const { name, email, phone, subject, message } = req.body;
         if (!name || !email || !message) {
@@ -1176,7 +1201,7 @@ app.post('/api/contact', publicFormRateLimiter, async (req, res) => {
 });
 
 // Course Enquiry Routes
-app.post('/api/enquiries', publicFormRateLimiter, async (req, res) => {
+app.post('/api/enquiries', publicFormRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     try {
         const { name, email, phone, selectedItem, itemType, message } = req.body;
         if (!name || !email || !selectedItem) {
@@ -1388,7 +1413,7 @@ app.post(['/api/thankyou/react', '/thankyou/react'], thankYouReactLimiter, (req,
 });
 
 // 3. POST /api/thankyou/wish (Post wish)
-app.post(['/api/thankyou/wish', '/thankyou/wish'], publicFormRateLimiter, async (req, res) => {
+app.post(['/api/thankyou/wish', '/thankyou/wish'], publicFormRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     const { name, message } = req.body;
     if (!message || !message.trim()) {
         return res.status(400).json({ success: false, message: 'Wish message is required.' });
@@ -1465,6 +1490,7 @@ app.use((req, res) => {
             return res.sendFile(CLIENT_INDEX_HTML);
         }
     }
+    recordNotFoundStrike(req);
     return sendNotFoundResponse(req, res);
 });
 

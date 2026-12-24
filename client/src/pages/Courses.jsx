@@ -1,4 +1,5 @@
 import API_BASE_URL from '../config';
+import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { 
@@ -16,6 +17,9 @@ const Courses = () => {
     const [selectedCourseItem, setSelectedCourseItem] = useState({ title: 'Maximo Builder Bundle', type: 'combo' });
     const [formData, setFormData] = useState({ name: '', email: '', phone: '', message: '' });
     const [submitStatus, setSubmitStatus] = useState(null); // 'submitting' | 'success' | 'error'
+    const [turnstileToken, setTurnstileToken] = useState('');
+    const [turnstileResetKey, setTurnstileResetKey] = useState(0);
+    const [honeypot, setHoneypot] = useState('');
 
     // Prevent background scrolling when modal is open
     useEffect(() => {
@@ -265,12 +269,15 @@ const Courses = () => {
                     phone: formData.phone,
                     selectedItem: selectedCourseItem.title,
                     itemType: selectedCourseItem.type,
-                    message: formData.message
+                    message: formData.message,
+                    turnstileToken,
+                    website_url: honeypot
                 })
             });
 
             if (response.ok) {
                 setSubmitStatus('success');
+                setTurnstileResetKey((k) => k + 1);
                 setTimeout(() => {
                     setEnquiryModalOpen(false);
                     setFormData({ name: '', email: '', phone: '', message: '' });
@@ -278,6 +285,7 @@ const Courses = () => {
                 }, 2500);
             } else {
                 setSubmitStatus('error');
+                setTurnstileResetKey((k) => k + 1);
             }
         } catch (error) {
             console.error('Enquiry error:', error);
@@ -721,6 +729,9 @@ const Courses = () => {
                                         ></textarea>
                                     </div>
                                 </div>
+
+                                <BotHoneypot value={honeypot} onChange={setHoneypot} />
+                                <TurnstileWidget onVerify={setTurnstileToken} resetKey={turnstileResetKey} />
 
                                 <div className="modal-actions-foot">
                                     <button 
