@@ -47,3 +47,7 @@ keystore.properties
 *.jks
 *.keystore
 
+# Folder
+
+logs/
+

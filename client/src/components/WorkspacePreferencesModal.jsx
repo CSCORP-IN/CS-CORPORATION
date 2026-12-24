@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Wallet, FolderLock, FileText, BookOpen, GraduationCap, 
-    Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck
+    Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck, ShoppingBag
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './WorkspacePreferencesModal.css';
@@ -52,6 +52,15 @@ export const AVAILABLE_MODULES = [
         icon: GraduationCap,
         color: '#8b5cf6',
         route: '/courses'
+    },
+    {
+        id: 'store',
+        title: 'CS Store (Services)',
+        tag: 'Digital Services',
+        desc: 'Request curated digital services, pay via UPI QR once approved & track fulfillment.',
+        icon: ShoppingBag,
+        color: '#f97316',
+        route: '/store'
     },
     {
         id: 'hub',
@@ -153,7 +162,7 @@ const WorkspacePreferencesModal = ({ isOpen, onClose, isFirstTime = false }) => 
                     </button>
                     <span className="wsp-presets-hint">
                         {isAllSelected 
-                            ? '✓ All 6 sections will be visible' 
+                            ? `✓ All ${AVAILABLE_MODULES.length} sections will be visible` 
                             : `✓ Custom (${selected.length} selected)`}
                     </span>
                 </div>

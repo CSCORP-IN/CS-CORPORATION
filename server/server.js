@@ -13,6 +13,7 @@ import dns from 'dns';
 import User from './models/User.js';
 import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
+import storeRoutes from './routes/storeRoutes.js';
 import agentReadinessRoutes, {
     attachAgentLinkHeaders,
     prefersMarkdown,
@@ -1471,6 +1472,11 @@ app.use(['/api/khatakit', '/khatakit'], khatakitRoutes);
 // CS LOCKER CENTRALIZED DOCUMENT MANAGEMENT API (/cslocker & /api/cslocker)
 // ==========================================================
 app.use(['/api/cslocker', '/cslocker'], cslockerRoutes);
+
+// ==========================================================
+// CS STORE DIGITAL SERVICES & ORDER MANAGEMENT API (/api/store)
+// ==========================================================
+app.use('/api/store', storeRoutes);
 
 // ==========================================================
 // SPA FALLBACK (Known routes only) + REAL HTTP 404 FOR MISSING PAGES

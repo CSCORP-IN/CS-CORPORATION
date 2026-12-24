@@ -1,0 +1,359 @@
+/* Admin Store Management — Order Management, Products CRUD & UPI QR Settings */
+
+.adm-store-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.adm-store-banner {
+  padding: 12px 16px;
+  border-radius: 14px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.adm-store-banner.success {
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+}
+
+.adm-store-banner.error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+/* Order Filter Chips */
+.adm-order-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.adm-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  border: 1px solid #e4e4e7;
+  background: #ffffff;
+  color: #52525b;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.adm-filter-pill:hover {
+  border-color: #f97316;
+  color: #ea580c;
+}
+
+.adm-filter-pill.active {
+  background: #09090b;
+  color: #ffffff;
+  border-color: #09090b;
+}
+
+.adm-filter-count {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.adm-filter-pill.active .adm-filter-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+/* Order Card */
+.adm-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.adm-order-card {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 20px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.adm-order-card.highlight-requested {
+  border-left: 4px solid #f59e0b;
+}
+
+.adm-order-card.highlight-verify {
+  border-left: 4px solid #0284c7;
+}
+
+.adm-order-card.highlight-paid {
+  border-left: 4px solid #10b981;
+}
+
+.adm-order-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-order-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.adm-order-title-group h3 {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+}
+
+.adm-order-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  font-size: 0.84rem;
+}
+
+.adm-meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.adm-meta-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #64748b;
+}
+
+.adm-meta-val {
+  color: #0f172a;
+  font-weight: 650;
+  word-break: break-word;
+}
+
+.adm-payment-proof-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  font-size: 0.86rem;
+  color: #1e3a8a;
+}
+
+.adm-proof-thumb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #0369a1;
+  font-weight: 700;
+  text-decoration: none;
+  background: #ffffff;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid #bae6fd;
+}
+
+.adm-order-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid #f4f4f5;
+}
+
+.adm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border-radius: 11px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.adm-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.adm-btn-accept {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.adm-btn-accept:hover:not(:disabled) {
+  background: #059669;
+}
+
+.adm-btn-fulfill {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  color: #ffffff;
+}
+
+.adm-btn-reject {
+  background: rgba(239, 68, 68, 0.1);
+  color: #b91c1c;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.adm-btn-reject:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.18);
+}
+
+.adm-btn-secondary {
+  background: #f4f4f5;
+  color: #18181b;
+  border: 1px solid #e4e4e7;
+}
+
+/* UPI Settings Panel */
+.adm-upi-card {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 22px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.adm-upi-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.adm-upi-preview-box {
+  background: #fafafa;
+  border: 1px dashed #d4d4d8;
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.adm-upi-preview-box img {
+  width: 170px;
+  height: 170px;
+  object-fit: contain;
+  background: #ffffff;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid #e4e4e7;
+}
+
+/* Products Grid */
+.adm-products-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.adm-product-card {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 18px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.adm-product-card.is-hidden {
+  opacity: 0.72;
+}
+
+.adm-product-img {
+  height: 140px;
+  background: linear-gradient(135deg, #fff7ed, #ecfdf5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+
+.adm-product-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.adm-product-body {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.adm-product-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: auto;
+  border-top: 1px solid #f4f4f5;
+  flex-wrap: wrap;
+}
+
+.adm-modal-textarea {
+  padding: 0.75rem 1rem;
+  border-radius: 12px;
+  background: #fafafa;
+  border: 1px solid #e4e4e7;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  font-family: inherit;
+  outline: none;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.adm-modal-textarea:focus {
+  border-color: #ea580c;
+  background: #ffffff;
+}
+
+@media (max-width: 820px) {
+  .adm-upi-grid {
+    grid-template-columns: 1fr;
+  }
+}

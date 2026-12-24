@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { 
     X, BookOpen, PenTool, LayoutDashboard, Home, GraduationCap, 
-    FileText, ArrowUpRight, Truck, Layers, LogIn, LogOut, User, Wallet, FolderLock, Sliders
+    FileText, ArrowUpRight, Truck, Layers, LogIn, LogOut, User, Wallet, FolderLock, Sliders, ShoppingBag
 } from 'lucide-react';
 import Logo from './Logo';
 import { useAuth } from '../context/AuthContext';
@@ -172,6 +172,20 @@ const Navbar = () => {
                                     </NavLink>
                                 </li>
                             )}
+                            {canShow('store') && (
+                                <li>
+                                    <NavLink to="/store" onClick={() => setIsOpen(false)} className="dropdown-item-link">
+                                        <div className="dropdown-item-icon"><ShoppingBag size={18} /></div>
+                                        <div className="dropdown-item-info">
+                                            <div className="dropdown-title-row">
+                                                <span className="dropdown-item-title">CS Store</span>
+                                                <span className="live-pill-tag">New</span>
+                                            </div>
+                                            <span className="dropdown-item-desc">Digital Services &amp; UPI QR Orders</span>
+                                        </div>
+                                    </NavLink>
+                                </li>
+                            )}
                             {canShow('csdocs') && (
                                 <li>
                                     <NavLink to="/docs" onClick={() => setIsOpen(false)} className="dropdown-item-link">
@@ -272,20 +286,8 @@ const Navbar = () => {
                                         </button>
                                         <NavLink to="/profile" onClick={() => setIsOpen(false)} className="auth-profile-nav-btn">
                                             <User size={14} />
-                                            <span>My Profile &amp; Purchases</span>
+                                            <span>My Profile &amp; Orders</span>
                                         </NavLink>
-                                        {canShow('khatakit') && (
-                                            <NavLink to="/khatakit" onClick={() => setIsOpen(false)} className="auth-profile-nav-btn">
-                                                <Wallet size={14} />
-                                                <span>My KhataKit Expenses</span>
-                                            </NavLink>
-                                        )}
-                                        {canShow('cslocker') && (
-                                            <NavLink to="/cslocker" onClick={() => setIsOpen(false)} className="auth-profile-nav-btn">
-                                                <FolderLock size={14} />
-                                                <span>My CS Locker Vault</span>
-                                            </NavLink>
-                                        )}
                                         {user?.role === 'admin' && (
                                             <NavLink to="/admin" onClick={() => setIsOpen(false)} className="auth-admin-btn">
                                                 <LayoutDashboard size={14} />

@@ -609,4 +609,265 @@ export const sendEnquiryEmail = async ({ name, email, phone, selectedItem, itemT
     return true;
 };
 
+// ==========================================================
+// CS STORE — DIGITAL SERVICES ORDER LIFECYCLE EMAILS
+// ==========================================================
+const getPrimaryFrontendUrl = () => {
+    if (process.env.FRONTEND_URL) {
+        return process.env.FRONTEND_URL.split(',')[0].trim().replace(/\/$/, '');
+    }
+    return 'https://cscorp.in';
+};
+
+const formatInr = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN')}`;
+
+const buildStoreEmailShell = ({ badgeText, badgeColor, title, subtitle, bodyHtml, ctaLabel, ctaUrl, footerText }) => {
+    const safeBadge = escapeHtml(badgeText);
+    const safeTitle = escapeHtml(title);
+    const safeSub = escapeHtml(subtitle);
+    const safeFooter = escapeHtml(footerText || 'Chaudhary & Sons • CS Store Order Engine');
+
+    return `
+        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
+            <div style="background: #09090b; padding: 26px 24px; border-bottom: 3px solid ${badgeColor};">
+                <span style="display: inline-block; background: rgba(255,255,255,0.08); border: 1px solid ${badgeColor}; color: ${badgeColor}; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 10px;">
+                    ${safeBadge}
+                </span>
+                <h1 style="color: #ffffff; font-size: 20px; font-weight: 800; margin: 0;">${safeTitle}</h1>
+                <p style="color: #a1a1aa; font-size: 12px; margin: 6px 0 0 0;">${safeSub}</p>
+            </div>
+            <div style="padding: 26px 24px; color: #18181b; font-size: 14px; line-height: 1.6;">
+                ${bodyHtml}
+                ${ctaLabel && ctaUrl ? `
+                <div style="text-align: center; margin-top: 24px;">
+                    <a href="${ctaUrl}" style="display: inline-block; background: ${badgeColor}; color: #ffffff; font-weight: 700; font-size: 13px; padding: 12px 26px; border-radius: 10px; text-decoration: none;">
+                        ${escapeHtml(ctaLabel)}
+                    </a>
+                </div>` : ''}
+            </div>
+            <div style="background: #f4f4f5; border-top: 1px solid #e4e4e7; padding: 14px 24px; text-align: center;">
+                <p style="color: #71717a; font-size: 11px; margin: 0;">${safeFooter}</p>
+            </div>
+        </div>
+    `;
+};
+
+const renderOrderSummaryCard = (order) => {
+    const safeOrderNo = escapeHtml(order.orderNumber);
+    const safeProduct = escapeHtml(order.productTitle);
+    const safeTotal = escapeHtml(formatInr(order.totalAmount));
+    const safeQty = escapeHtml(String(order.quantity || 1));
+    const safeBuyer = escapeHtml(order.userName || order.userEmail);
+    const safeEmail = escapeHtml(order.userEmail);
+    const safePhone = escapeHtml(order.userPhone || 'Not provided');
+
+    return `
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; margin: 16px 0;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+                <tr>
+                    <td style="padding: 5px 0; color: #64748b; width: 130px; font-weight: 600;">Order Number:</td>
+                    <td style="padding: 5px 0; color: #0f172a; font-weight: 700;">${safeOrderNo}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 5px 0; color: #64748b; font-weight: 600;">Service:</td>
+                    <td style="padding: 5px 0; color: #0f172a; font-weight: 700;">${safeProduct} (x${safeQty})</td>
+                </tr>
+                <tr>
+                    <td style="padding: 5px 0; color: #64748b; font-weight: 600;">Total Amount:</td>
+                    <td style="padding: 5px 0; color: #ea580c; font-weight: 800; font-size: 15px;">${safeTotal}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 5px 0; color: #64748b; font-weight: 600;">Customer:</td>
+                    <td style="padding: 5px 0; color: #0f172a;">${safeBuyer} (${safeEmail})</td>
+                </tr>
+                <tr>
+                    <td style="padding: 5px 0; color: #64748b; font-weight: 600;">Phone:</td>
+                    <td style="padding: 5px 0; color: #0f172a;">${safePhone}</td>
+                </tr>
+            </table>
+        </div>
+    `;
+};
+
+const safeDispatchStoreEmail = async (params) => {
+    const { hostingerMailToken, brevoApiKey } = getEmailConfig();
+    if (!hostingerMailToken && !brevoApiKey) {
+        console.log(`[CS STORE EMAIL DEV MOCK] (${params.logLabel}) To: ${params.toEmail} | Subject: ${params.subject}`);
+        return true;
+    }
+    try {
+        await dispatchEmail(params);
+        return true;
+    } catch (err) {
+        console.error(`[CS STORE EMAIL ERROR] (${params.logLabel}):`, err.message);
+        return false;
+    }
+};
+
+export const sendStoreOrderRequestedEmails = async (order) => {
+    const { adminEmail } = getEmailConfig();
+    const frontendUrl = getPrimaryFrontendUrl();
+    const timestamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+
+    const noteHtml = order.customerNote
+        ? `<div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px; padding: 12px; margin-top: 12px; font-size: 13px; color: #7c2d12;"><strong>Customer Brief:</strong><br/>${escapeHtml(order.customerNote)}</div>`
+        : '';
+
+    // 1. Alert Admin
+    await safeDispatchStoreEmail({
+        toEmail: adminEmail,
+        toName: 'CS Store Admin',
+        subject: `🛒 [New Order Request] ${order.orderNumber} — ${order.productTitle} (${formatInr(order.totalAmount)})`,
+        html: buildStoreEmailShell({
+            badgeText: 'New Order Request',
+            badgeColor: '#f97316',
+            title: `Order Requested: ${order.orderNumber}`,
+            subtitle: `Received on ${timestamp} IST`,
+            bodyHtml: `<p>A new digital service purchase request has arrived on <strong>CS Store</strong>. Review and Accept or Reject it from Admin Order Management.</p>${renderOrderSummaryCard(order)}${noteHtml}`,
+            ctaLabel: 'Open Admin Order Management',
+            ctaUrl: `${frontendUrl}/admin`
+        }),
+        text: `New CS Store Order Request: ${order.orderNumber} for ${order.productTitle} (${formatInr(order.totalAmount)}) by ${order.userName} (${order.userEmail}). Review at ${frontendUrl}/admin`,
+        replyTo: { email: order.userEmail, name: order.userName || order.userEmail },
+        logLabel: 'Store Order Requested (Admin)'
+    });
+
+    // 2. Confirmation to User
+    await safeDispatchStoreEmail({
+        toEmail: order.userEmail,
+        toName: order.userName || order.userEmail,
+        subject: `✅ Order Requested: ${order.orderNumber} — ${order.productTitle}`,
+        html: buildStoreEmailShell({
+            badgeText: 'Order Requested',
+            badgeColor: '#f97316',
+            title: 'Your Order Request Has Been Received!',
+            subtitle: `Order ${order.orderNumber} • Status: Order Requested`,
+            bodyHtml: `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>We have received your purchase request on <strong>CS Store</strong>. Our team will review it shortly. Once accepted, you will see the <strong>Pay via UPI QR</strong> option directly in your orders.</p>${renderOrderSummaryCard(order)}`,
+            ctaLabel: 'Track My Order',
+            ctaUrl: `${frontendUrl}/store`
+        }),
+        text: `Hi ${order.userName || 'Member'}, your order request ${order.orderNumber} for ${order.productTitle} (${formatInr(order.totalAmount)}) has been received. Status: Order Requested.`,
+        logLabel: 'Store Order Requested (User)'
+    });
+};
+
+export const sendStoreOrderDecisionEmail = async (order) => {
+    const frontendUrl = getPrimaryFrontendUrl();
+    const accepted = order.status === 'accepted';
+    const noteBlock = order.adminNote
+        ? `<div style="background: ${accepted ? '#ecfdf5' : '#fef2f2'}; border: 1px solid ${accepted ? '#a7f3d0' : '#fecaca'}; border-radius: 10px; padding: 12px; margin-top: 12px; font-size: 13px; color: ${accepted ? '#065f46' : '#991b1b'};"><strong>Admin Note:</strong> ${escapeHtml(order.adminNote)}</div>`
+        : '';
+
+    await safeDispatchStoreEmail({
+        toEmail: order.userEmail,
+        toName: order.userName || order.userEmail,
+        subject: accepted
+            ? `🎉 Order Accepted — Pay via UPI QR (${order.orderNumber})`
+            : `❌ Order Request Rejected (${order.orderNumber})`,
+        html: buildStoreEmailShell({
+            badgeText: accepted ? 'Order Accepted • Ready to Pay' : 'Order Rejected',
+            badgeColor: accepted ? '#10b981' : '#ef4444',
+            title: accepted ? `Order ${order.orderNumber} Accepted!` : `Order ${order.orderNumber} Was Rejected`,
+            subtitle: accepted ? 'Complete UPI QR payment to begin fulfillment' : 'Your purchase request could not be accepted',
+            bodyHtml: accepted
+                ? `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Great news! Your order request has been <strong>Accepted</strong>. Please open <strong>CS Store → My Orders</strong> (or your Profile) to scan the UPI QR code and submit your UTR number.</p>${renderOrderSummaryCard(order)}${noteBlock}`
+                : `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Unfortunately, your order request for <strong>${escapeHtml(order.productTitle)}</strong> could not be accepted at this time.</p>${renderOrderSummaryCard(order)}${noteBlock}`,
+            ctaLabel: accepted ? 'Pay Now via UPI QR' : 'View CS Store',
+            ctaUrl: `${frontendUrl}/store`
+        }),
+        text: accepted
+            ? `Order ${order.orderNumber} accepted! Pay ${formatInr(order.totalAmount)} via UPI QR at ${frontendUrl}/store`
+            : `Order ${order.orderNumber} was rejected.${order.adminNote ? ` Reason: ${order.adminNote}` : ''}`,
+        logLabel: accepted ? 'Store Order Accepted' : 'Store Order Rejected'
+    });
+};
+
+export const sendStorePaymentSubmittedEmail = async (order) => {
+    const { adminEmail } = getEmailConfig();
+    const frontendUrl = getPrimaryFrontendUrl();
+    const proofBlock = `
+        <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 14px; margin-top: 12px; font-size: 13px; color: #1e3a8a;">
+            <strong>Submitted UPI UTR / Ref ID:</strong> <span style="font-family: monospace; font-size: 15px;">${escapeHtml(order.paymentUtr)}</span>
+            ${order.paymentProofUrl ? `<br/><strong>Payment Screenshot:</strong> Attached in Admin Order Management` : ''}
+        </div>
+    `;
+
+    await safeDispatchStoreEmail({
+        toEmail: adminEmail,
+        toName: 'CS Store Admin',
+        subject: `💳 [Verify UPI Payment] ${order.orderNumber} — UTR ${order.paymentUtr}`,
+        html: buildStoreEmailShell({
+            badgeText: 'UPI Payment Submitted',
+            badgeColor: '#0284c7',
+            title: `Verify Payment for ${order.orderNumber}`,
+            subtitle: `${formatInr(order.totalAmount)} • UTR: ${order.paymentUtr}`,
+            bodyHtml: `<p>The customer has submitted UPI payment details for <strong>${escapeHtml(order.productTitle)}</strong>. Please check your UPI/bank statement and verify the payment in Admin Order Management.</p>${renderOrderSummaryCard(order)}${proofBlock}`,
+            ctaLabel: 'Verify Payment in Admin',
+            ctaUrl: `${frontendUrl}/admin`
+        }),
+        text: `UPI Payment submitted for ${order.orderNumber} (${formatInr(order.totalAmount)}). UTR: ${order.paymentUtr}. Verify at ${frontendUrl}/admin`,
+        replyTo: { email: order.userEmail, name: order.userName || order.userEmail },
+        logLabel: 'Store Payment Submitted (Admin)'
+    });
+};
+
+export const sendStorePaymentDecisionEmail = async (order, approved) => {
+    const frontendUrl = getPrimaryFrontendUrl();
+    const noteBlock = order.adminNote
+        ? `<div style="background: ${approved ? '#ecfdf5' : '#fef2f2'}; border: 1px solid ${approved ? '#a7f3d0' : '#fecaca'}; border-radius: 10px; padding: 12px; margin-top: 12px; font-size: 13px; color: ${approved ? '#065f46' : '#991b1b'};"><strong>Note:</strong> ${escapeHtml(order.adminNote)}</div>`
+        : '';
+
+    await safeDispatchStoreEmail({
+        toEmail: order.userEmail,
+        toName: order.userName || order.userEmail,
+        subject: approved
+            ? `✅ Payment Successful — ${order.orderNumber}`
+            : `⚠️ Payment Verification Issue — ${order.orderNumber}`,
+        html: buildStoreEmailShell({
+            badgeText: approved ? 'Payment Success' : 'Payment Needs Re-Submission',
+            badgeColor: approved ? '#10b981' : '#f59e0b',
+            title: approved ? `Payment Verified for ${order.orderNumber}` : `Could Not Verify UTR for ${order.orderNumber}`,
+            subtitle: approved ? `UTR ${order.paymentUtr} confirmed • Fulfillment underway` : 'Please review and re-submit your UPI payment details',
+            bodyHtml: approved
+                ? `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Your UPI payment of <strong>${escapeHtml(formatInr(order.totalAmount))}</strong> (UTR: <code>${escapeHtml(order.paymentUtr)}</code>) has been verified! Our team is now preparing your order fulfillment.</p>${renderOrderSummaryCard(order)}${noteBlock}`
+                : `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>We could not match the submitted UTR for order <strong>${escapeHtml(order.orderNumber)}</strong>. You can re-open the UPI QR payment option in your orders and submit the correct UTR / screenshot.</p>${renderOrderSummaryCard(order)}${noteBlock}`,
+            ctaLabel: approved ? 'View Order Receipt' : 'Retry Payment Submission',
+            ctaUrl: `${frontendUrl}/store`
+        }),
+        text: approved
+            ? `Payment of ${formatInr(order.totalAmount)} verified for ${order.orderNumber} (UTR: ${order.paymentUtr}).`
+            : `Payment verification failed for ${order.orderNumber}.${order.adminNote ? ` Note: ${order.adminNote}` : ''} Please retry at ${frontendUrl}/store`,
+        logLabel: approved ? 'Store Payment Verified' : 'Store Payment Rejected'
+    });
+};
+
+export const sendStoreOrderFulfilledEmail = async (order) => {
+    const frontendUrl = getPrimaryFrontendUrl();
+    const deliveryBlock = `
+        <div style="background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 12px; padding: 16px; margin-top: 14px; font-size: 13px; color: #064e3b;">
+            <strong style="display: block; margin-bottom: 6px; font-size: 14px;">📦 Fulfillment &amp; Delivery Details</strong>
+            ${order.fulfillmentNote ? `<p style="margin: 0 0 8px 0; white-space: pre-wrap;">${escapeHtml(order.fulfillmentNote)}</p>` : ''}
+            ${order.fulfillmentLink ? `<p style="margin: 0;"><strong>Access / Delivery Link:</strong> <a href="${escapeHtml(order.fulfillmentLink)}" style="color: #047857; font-weight: 700;">${escapeHtml(order.fulfillmentLink)}</a></p>` : ''}
+        </div>
+    `;
+
+    await safeDispatchStoreEmail({
+        toEmail: order.userEmail,
+        toName: order.userName || order.userEmail,
+        subject: `🚀 Order Fulfilled: ${order.orderNumber} — ${order.productTitle}`,
+        html: buildStoreEmailShell({
+            badgeText: 'Order Fulfilled',
+            badgeColor: '#10b981',
+            title: `Your Order ${order.orderNumber} Is Fulfilled!`,
+            subtitle: 'Thank you for ordering from CS Store',
+            bodyHtml: `<p>Hi <strong>${escapeHtml(order.userName || 'Member')}</strong>,</p><p>Your digital service order has been completed and fulfilled! You can access your delivery details below or anytime in your Orders dashboard.</p>${renderOrderSummaryCard(order)}${deliveryBlock}`,
+            ctaLabel: 'View My Completed Orders',
+            ctaUrl: `${frontendUrl}/store`
+        }),
+        text: `Order ${order.orderNumber} (${order.productTitle}) is fulfilled! ${order.fulfillmentNote || ''} ${order.fulfillmentLink || ''}`,
+        logLabel: 'Store Order Fulfilled'
+    });
+};
+
+
 

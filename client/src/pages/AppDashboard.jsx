@@ -6,7 +6,7 @@ import { getAuthHeaders } from '../utils/authToken';
 import {
     Wallet, FolderLock, FileText, BookOpen, GraduationCap,
     Layers, Plus, ArrowRight, ShieldCheck, TrendingUp, Sparkles,
-    Calendar, CheckCircle2, AlertCircle, RefreshCw, Sliders, ChevronRight
+    Calendar, CheckCircle2, AlertCircle, RefreshCw, Sliders, ChevronRight, ShoppingBag
 } from 'lucide-react';
 import WorkspacePreferencesModal, { AVAILABLE_MODULES } from '../components/WorkspacePreferencesModal';
 import './AppDashboard.css';
@@ -166,6 +166,12 @@ const AppDashboard = () => {
                     <Link to="/courses" className="quick-action-chip purple">
                         <GraduationCap size={15} />
                         <span>Courses</span>
+                    </Link>
+                )}
+                {isModuleActive('store') && (
+                    <Link to="/store" className="quick-action-chip orange">
+                        <ShoppingBag size={15} />
+                        <span>CS Store</span>
                     </Link>
                 )}
             </div>

@@ -7,20 +7,25 @@ import {
     User, Mail, Phone, Lock, FileText, ShoppingBag, Eye,
     ShieldCheck, CheckCircle2, Clock, AlertCircle, Save, 
     ExternalLink, Plus, BookOpen, Layers, Sparkles, KeyRound,
-    Globe, Linkedin, Github, Twitter, ArrowRight, Check, Shield, Sliders, Wallet, FolderLock, GraduationCap
+    Globe, Linkedin, Github, Twitter, ArrowRight, Check, Shield, Sliders, Wallet, FolderLock, GraduationCap, Package
 } from 'lucide-react';
 import { AVAILABLE_MODULES } from '../components/WorkspacePreferencesModal';
+import StoreOrderCard from '../components/StoreOrderCard';
+import UpiPaymentModal from '../components/UpiPaymentModal';
 import './Profile.css';
 
 const Profile = () => {
     const { user, isAuthenticated, logout, updatePreferences, refreshSessionToken } = useAuth();
     const navigate = useNavigate();
 
-    const [activeTab, setActiveTab] = useState('articles'); // 'articles' | 'purchases' | 'workspace' | 'info' | 'security'
+    const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'articles' | 'purchases' | 'workspace' | 'info' | 'security'
     const [loading, setLoading] = useState(true);
     const [profileData, setProfileData] = useState(null);
     const [articles, setArticles] = useState([]);
     const [purchases, setPurchases] = useState([]);
+    const [storeOrders, setStoreOrders] = useState([]);
+    const [payingOrder, setPayingOrder] = useState(null);
+    const [cancellingOrderId, setCancellingOrderId] = useState(null);
     const [stats, setStats] = useState({ totalArticles: 0, publishedArticles: 0, pendingArticles: 0, totalPurchases: 0 });
 
     // Workspace Preferences Module state
@@ -71,10 +76,21 @@ const Profile = () => {
         if (!user?.email) return;
         setLoading(true);
         try {
-            const response = await fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`, {
-                headers: getAuthHeaders()
-            });
+            const [response, ordersRes] = await Promise.all([
+                fetch(`${API_BASE_URL}/api/user/profile?email=${encodeURIComponent(user.email)}`, {
+                    headers: getAuthHeaders()
+                }),
+                fetch(`${API_BASE_URL}/api/store/orders/my`, {
+                    headers: getAuthHeaders()
+                }).catch(() => null)
+            ]);
             const data = await response.json();
+            if (ordersRes && ordersRes.ok) {
+                const ordersData = await ordersRes.json();
+                if (ordersData.success && Array.isArray(ordersData.orders)) {
+                    setStoreOrders(ordersData.orders);
+                }
+            }
             if (data.success) {
                 setProfileData(data.user);
                 setArticles(data.articles || []);
@@ -207,6 +223,33 @@ const Profile = () => {
         }
     };
 
+    const handleCancelStoreOrder = async (orderId) => {
+        if (!window.confirm('Are you sure you want to cancel this order request?')) return;
+        setCancellingOrderId(orderId);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/orders/${orderId}/cancel`, {
+                method: 'POST',
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                setStoreOrders((prev) => prev.map((o) => ((o.id || o._id) === orderId ? data.order : o)));
+                setFeedback({ type: 'success', message: 'Order request cancelled.' });
+            } else {
+                setFeedback({ type: 'error', message: data.message || 'Unable to cancel order.' });
+            }
+        } catch {
+            setFeedback({ type: 'error', message: 'Connection error while cancelling order.' });
+        } finally {
+            setCancellingOrderId(null);
+        }
+    };
+
+    const handleStorePaymentSubmitted = (updatedOrder) => {
+        setStoreOrders((prev) => prev.map((o) => ((o.id || o._id) === (updatedOrder.id || updatedOrder._id) ? updatedOrder : o)));
+        setFeedback({ type: 'success', message: `UPI payment details submitted for ${updatedOrder.orderNumber}! Awaiting Admin verification.` });
+    };
+
     if (!isAuthenticated) return null;
 
     const userInitial = (profileData?.firstName?.[0] || user?.email?.[0] || 'U').toUpperCase();
@@ -271,6 +314,11 @@ const Profile = () => {
                         </div>
                         <div className="profile-stat-divider"></div>
                         <div className="profile-stat-item">
+                            <span className="stat-value">{storeOrders.length}</span>
+                            <span className="stat-label">Store Orders</span>
+                        </div>
+                        <div className="profile-stat-divider"></div>
+                        <div className="profile-stat-item">
                             <span className="stat-value">{purchases.length}</span>
                             <span className="stat-label">Enrolled Courses</span>
                         </div>
@@ -280,6 +328,14 @@ const Profile = () => {
                 {/* Segmented Tab Navigation with Horizontal Swipe */}
                 <div className="profile-segmented-nav-wrap">
                     <div className="profile-segmented-nav glass">
+                        <button
+                            className={`profile-tab-btn ${activeTab === 'orders' ? 'active' : ''}`}
+                            onClick={() => { setActiveTab('orders'); setFeedback({ type: '', message: '' }); }}
+                        >
+                            <Package size={16} />
+                            <span className="tab-text-full">My Orders ({storeOrders.length})</span>
+                            <span className="tab-text-short">Orders ({storeOrders.length})</span>
+                        </button>
                         <button
                             className={`profile-tab-btn ${activeTab === 'articles' ? 'active' : ''}`}
                             onClick={() => { setActiveTab('articles'); setFeedback({ type: '', message: '' }); }}
@@ -327,6 +383,51 @@ const Profile = () => {
                     <div className={`profile-alert-banner ${feedback.type} animate-fade-in`}>
                         {feedback.type === 'success' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
                         <span>{feedback.message}</span>
+                    </div>
+                )}
+
+                {/* TAB 0: MY STORE ORDERS */}
+                {activeTab === 'orders' && (
+                    <div className="profile-tab-content animate-fade-in">
+                        <div className="tab-section-header">
+                            <div>
+                                <h2>CS Store Orders ({storeOrders.length})</h2>
+                                <p>Track your Order Requests, complete UPI QR payments once accepted, and view fulfilled deliveries.</p>
+                            </div>
+                            <Link to="/store" className="btn-primary post-new-btn">
+                                <ShoppingBag size={16} />
+                                <span>Browse CS Store</span>
+                            </Link>
+                        </div>
+
+                        {loading ? (
+                            <div className="empty-tab-box glass-card">
+                                <Sparkles className="animate-spin" size={32} color="#ea580c" />
+                                <p>Loading your orders...</p>
+                            </div>
+                        ) : storeOrders.length > 0 ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                {storeOrders.map((order) => (
+                                    <StoreOrderCard
+                                        key={order.id || order._id}
+                                        order={order}
+                                        onPayClick={(ord) => setPayingOrder(ord)}
+                                        onCancelClick={handleCancelStoreOrder}
+                                        cancellingId={cancellingOrderId}
+                                    />
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="empty-tab-box glass-card">
+                                <Package size={44} className="empty-icon-amber" />
+                                <h3>No store orders yet</h3>
+                                <p>Explore digital services on CS Store and submit a purchase request anytime.</p>
+                                <Link to="/store" className="btn-primary mt-2">
+                                    <ShoppingBag size={16} />
+                                    <span>Visit CS Store</span>
+                                </Link>
+                            </div>
+                        )}
                     </div>
                 )}
 
@@ -684,6 +785,13 @@ const Profile = () => {
                     </div>
                 )}
             </div>
+
+            <UpiPaymentModal
+                order={payingOrder}
+                isOpen={Boolean(payingOrder)}
+                onClose={() => setPayingOrder(null)}
+                onPaymentSubmitted={handleStorePaymentSubmitted}
+            />
         </div>
     );
 };

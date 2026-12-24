@@ -265,6 +265,72 @@ const SCHEMA_STATEMENTS = [
         avatar VARCHAR(32) NOT NULL DEFAULT '🎉',
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         KEY idx_wishes_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS store_settings (
+        setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
+        upi_id VARCHAR(150) NOT NULL DEFAULT '',
+        payee_name VARCHAR(150) NOT NULL DEFAULT 'Chaudhary & Sons',
+        custom_qr_url TEXT NULL,
+        payment_instructions TEXT NULL,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS store_products (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        slug VARCHAR(255) NOT NULL,
+        description TEXT NOT NULL,
+        category VARCHAR(100) NOT NULL DEFAULT 'Digital Services',
+        product_type ENUM('service', 'digital', 'physical') NOT NULL DEFAULT 'service',
+        delivery_timeline VARCHAR(100) NOT NULL DEFAULT '24-48 Hours',
+        price DOUBLE NOT NULL DEFAULT 0,
+        original_price DOUBLE NULL,
+        image_url TEXT NULL,
+        stock_qty INT NOT NULL DEFAULT -1,
+        is_active TINYINT(1) NOT NULL DEFAULT 1,
+        created_by VARCHAR(191) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_store_products_slug (slug),
+        KEY idx_store_products_active (is_active),
+        KEY idx_store_products_category (category),
+        KEY idx_store_products_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS store_orders (
+        id VARCHAR(64) NOT NULL PRIMARY KEY,
+        order_number VARCHAR(40) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        user_email VARCHAR(191) NOT NULL,
+        user_name VARCHAR(255) NOT NULL DEFAULT '',
+        user_phone VARCHAR(50) NOT NULL DEFAULT '',
+        customer_note TEXT NULL,
+        product_id VARCHAR(64) NOT NULL,
+        product_title VARCHAR(255) NOT NULL,
+        product_image TEXT NULL,
+        product_type VARCHAR(32) NOT NULL DEFAULT 'service',
+        unit_price DOUBLE NOT NULL DEFAULT 0,
+        quantity INT NOT NULL DEFAULT 1,
+        total_amount DOUBLE NOT NULL DEFAULT 0,
+        status ENUM('requested', 'accepted', 'rejected', 'payment_submitted', 'paid', 'fulfilled', 'cancelled') NOT NULL DEFAULT 'requested',
+        admin_note TEXT NULL,
+        payment_provider VARCHAR(50) NULL,
+        payment_utr VARCHAR(120) NULL,
+        payment_proof_url TEXT NULL,
+        payment_status ENUM('unpaid', 'submitted', 'verified', 'rejected') NOT NULL DEFAULT 'unpaid',
+        payment_submitted_at DATETIME NULL,
+        paid_at DATETIME NULL,
+        fulfillment_link TEXT NULL,
+        fulfillment_note TEXT NULL,
+        fulfilled_at DATETIME NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_store_orders_number (order_number),
+        KEY idx_store_orders_user_id (user_id),
+        KEY idx_store_orders_user_email (user_email),
+        KEY idx_store_orders_status (status),
+        KEY idx_store_orders_created (created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 

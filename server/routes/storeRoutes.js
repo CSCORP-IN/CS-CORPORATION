@@ -1,0 +1,629 @@
+import express from 'express';
+import multer from 'multer';
+import path from 'path';
+import crypto from 'crypto';
+import { existsSync, mkdirSync } from 'fs';
+import { fileURLToPath } from 'url';
+import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { findUserById, findUserByEmail } from '../db/userRepository.js';
+import {
+    getStoreUpiSettings,
+    saveStoreUpiSettings,
+    listStoreProducts,
+    findStoreProductById,
+    createStoreProduct,
+    updateStoreProductById,
+    deleteStoreProductById,
+    createStoreOrder,
+    findStoreOrderById,
+    listStoreOrdersForUser,
+    listAllStoreOrders,
+    updateStoreOrderById
+} from '../db/storeRepository.js';
+import {
+    sendStoreOrderRequestedEmails,
+    sendStoreOrderDecisionEmail,
+    sendStorePaymentSubmittedEmail,
+    sendStorePaymentDecisionEmail,
+    sendStoreOrderFulfilledEmail
+} from '../utils/emailService.js';
+
+const router = express.Router();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const IMAGES_DIR = path.resolve(__dirname, '..', 'uploads', 'images');
+
+if (!existsSync(IMAGES_DIR)) {
+    mkdirSync(IMAGES_DIR, { recursive: true });
+}
+
+const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+
+const storeImageUpload = multer({
+    storage: multer.diskStorage({
+        destination: (req, file, cb) => cb(null, IMAGES_DIR),
+        filename: (req, file, cb) => {
+            const ext = path.extname(file.originalname || '').toLowerCase();
+            const safeExt = ALLOWED_IMAGE_EXTS.has(ext) ? ext : '.png';
+            const uniqueName = `store-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${safeExt}`;
+            cb(null, uniqueName);
+        }
+    }),
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const mime = String(file.mimetype || '').toLowerCase();
+        if (!ALLOWED_IMAGE_EXTS.has(ext) || !ALLOWED_IMAGE_MIMES.has(mime)) {
+            return cb(new Error('Only JPG, PNG, WEBP, and GIF images are allowed (max 5 MB).'));
+        }
+        return cb(null, true);
+    }
+});
+
+const handleOptionalImageUpload = (fieldName) => (req, res, next) => {
+    if (!req.is('multipart/form-data')) return next();
+    storeImageUpload.single(fieldName)(req, res, (err) => {
+        if (err) {
+            return res.status(400).json({ success: false, message: err.message || 'Image upload failed' });
+        }
+        return next();
+    });
+};
+
+const isOrderOwnedByAuthUser = (order, authUser) => {
+    if (!order || !authUser) return false;
+    if (order.userId && authUser.id && String(order.userId) === String(authUser.id)) return true;
+    if (order.userEmail && authUser.email && order.userEmail.toLowerCase() === authUser.email.toLowerCase()) return true;
+    return false;
+};
+
+const buildUpiUri = ({ upiId, payeeName, amount, orderNumber }) => {
+    if (!upiId) return '';
+    const params = new URLSearchParams({
+        pa: upiId.trim(),
+        pn: (payeeName || 'Chaudhary & Sons').trim(),
+        am: Number(amount || 0).toFixed(2),
+        cu: 'INR',
+        tn: `CS Store ${orderNumber}`
+    });
+    return `upi://pay?${params.toString()}`;
+};
+
+// ==========================================================
+// PUBLIC STOREFRONT ENDPOINTS
+// ==========================================================
+router.get('/products', async (req, res) => {
+    try {
+        const products = await listStoreProducts({ includeInactive: false });
+        return res.json({ success: true, products });
+    } catch (err) {
+        console.error('Error listing store products:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load store services.' });
+    }
+});
+
+router.get('/products/:id', async (req, res) => {
+    try {
+        const product = await findStoreProductById(req.params.id);
+        if (!product || !product.isActive) {
+            return res.status(404).json({ success: false, message: 'Service not found.' });
+        }
+        return res.json({ success: true, product });
+    } catch (err) {
+        console.error('Error getting store product:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load service details.' });
+    }
+});
+
+// ==========================================================
+// LOGGED-IN USER ORDER & UPI QR PAYMENT ENDPOINTS
+// ==========================================================
+router.post('/orders', requireAuth, async (req, res) => {
+    try {
+        const { productId, quantity = 1, phone = '', customerNote = '' } = req.body || {};
+        if (!productId) {
+            return res.status(400).json({ success: false, message: 'Product ID is required.' });
+        }
+
+        const qty = Math.floor(Number(quantity) || 1);
+        if (qty < 1 || qty > 50) {
+            return res.status(400).json({ success: false, message: 'Quantity must be between 1 and 50.' });
+        }
+
+        const product = await findStoreProductById(productId);
+        if (!product || !product.isActive) {
+            return res.status(404).json({ success: false, message: 'This service is no longer available.' });
+        }
+
+        if (product.stockQty >= 0 && product.stockQty < qty) {
+            return res.status(400).json({
+                success: false,
+                message: product.stockQty === 0
+                    ? 'This service is currently out of slots.'
+                    : `Only ${product.stockQty} slot(s) available right now.`
+            });
+        }
+
+        let dbUser = req.authUser.id ? await findUserById(req.authUser.id) : null;
+        if (!dbUser && req.authUser.email) {
+            dbUser = await findUserByEmail(req.authUser.email);
+        }
+
+        const fullName = dbUser
+            ? `${dbUser.firstName || ''} ${dbUser.lastName || ''}`.trim() || dbUser.username || dbUser.email
+            : req.authUser.email;
+
+        const cleanPhone = String(phone || dbUser?.phone || '').trim().slice(0, 50);
+        const cleanNote = String(customerNote || '').trim().slice(0, 1500);
+
+        const order = await createStoreOrder({
+            userId: req.authUser.id || dbUser?.id || req.authUser.email,
+            userEmail: req.authUser.email,
+            userName: fullName,
+            userPhone: cleanPhone,
+            customerNote: cleanNote,
+            productId: product.id,
+            productTitle: product.title,
+            productImage: product.imageUrl || '',
+            productType: product.productType || 'service',
+            unitPrice: product.price,
+            quantity: qty
+        });
+
+        // Fire-and-forget email notifications (Admin alert + User confirmation)
+        sendStoreOrderRequestedEmails(order).catch(() => {});
+
+        return res.status(201).json({
+            success: true,
+            message: 'Order request submitted! Status: Order Requested.',
+            order
+        });
+    } catch (err) {
+        console.error('Error creating store order:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to submit order request.' });
+    }
+});
+
+router.get('/orders/my', requireAuth, async (req, res) => {
+    try {
+        const orders = await listStoreOrdersForUser({
+            userId: req.authUser.id,
+            email: req.authUser.email
+        });
+        return res.json({ success: true, orders });
+    } catch (err) {
+        console.error('Error fetching user store orders:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load your orders.' });
+    }
+});
+
+router.post('/orders/:id/cancel', requireAuth, async (req, res) => {
+    try {
+        const order = await findStoreOrderById(req.params.id);
+        if (!order || !isOrderOwnedByAuthUser(order, req.authUser)) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+        if (order.status !== 'requested') {
+            return res.status(400).json({
+                success: false,
+                message: 'Only pending Order Requests can be cancelled.'
+            });
+        }
+
+        const updated = await updateStoreOrderById(order.id, { status: 'cancelled' });
+        return res.json({ success: true, message: 'Order request cancelled.', order: updated });
+    } catch (err) {
+        console.error('Error cancelling order:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to cancel order.' });
+    }
+});
+
+// Get UPI QR details for an Accepted order (only when status === 'accepted')
+router.get('/orders/:id/payment-qr', requireAuth, async (req, res) => {
+    try {
+        const order = await findStoreOrderById(req.params.id);
+        if (!order || !isOrderOwnedByAuthUser(order, req.authUser)) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+        if (order.status !== 'accepted') {
+            return res.status(400).json({
+                success: false,
+                message: 'Payment is only available after Admin accepts your order.'
+            });
+        }
+
+        const settings = await getStoreUpiSettings();
+        if (!settings.upiId && !settings.customQrUrl) {
+            return res.status(503).json({
+                success: false,
+                message: 'Store UPI QR is not configured yet. Please contact the administrator.'
+            });
+        }
+
+        const upiUri = buildUpiUri({
+            upiId: settings.upiId,
+            payeeName: settings.payeeName,
+            amount: order.totalAmount,
+            orderNumber: order.orderNumber
+        });
+
+        return res.json({
+            success: true,
+            payment: {
+                orderId: order.id,
+                orderNumber: order.orderNumber,
+                productTitle: order.productTitle,
+                amount: order.totalAmount,
+                upiId: settings.upiId,
+                payeeName: settings.payeeName,
+                customQrUrl: settings.customQrUrl,
+                paymentInstructions: settings.paymentInstructions,
+                upiUri
+            }
+        });
+    } catch (err) {
+        console.error('Error loading payment QR:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load UPI QR details.' });
+    }
+});
+
+// Submit UPI UTR + optional payment screenshot
+router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload('proof'), async (req, res) => {
+    try {
+        const order = await findStoreOrderById(req.params.id);
+        if (!order || !isOrderOwnedByAuthUser(order, req.authUser)) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+        if (order.status !== 'accepted') {
+            return res.status(400).json({
+                success: false,
+                message: 'Payment can only be submitted for Accepted orders.'
+            });
+        }
+
+        const rawUtr = String(req.body?.utr || req.body?.paymentUtr || '').trim();
+        if (rawUtr.length < 6 || rawUtr.length > 60) {
+            return res.status(400).json({
+                success: false,
+                message: 'Please enter a valid UPI UTR / Transaction Reference ID (6–60 characters).'
+            });
+        }
+
+        let proofUrl = String(req.body?.paymentProofUrl || '').trim();
+        if (req.file) {
+            proofUrl = `/uploads/images/${req.file.filename}`;
+        }
+
+        const updated = await updateStoreOrderById(order.id, {
+            status: 'payment_submitted',
+            paymentProvider: 'upi_qr',
+            paymentUtr: rawUtr,
+            paymentProofUrl: proofUrl || order.paymentProofUrl || '',
+            paymentStatus: 'submitted',
+            paymentSubmittedAt: new Date(),
+            adminNote: ''
+        });
+
+        sendStorePaymentSubmittedEmail(updated).catch(() => {});
+
+        return res.json({
+            success: true,
+            message: 'Payment details submitted! Admin will verify your UTR shortly.',
+            order: updated
+        });
+    } catch (err) {
+        console.error('Error submitting UPI payment:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to submit payment details.' });
+    }
+});
+
+// ==========================================================
+// ADMIN STORE SETTINGS, PRODUCTS & ORDER MANAGEMENT
+// ==========================================================
+router.post('/admin/upload-image', requireAdmin, (req, res) => {
+    storeImageUpload.single('image')(req, res, (err) => {
+        if (err) {
+            return res.status(400).json({ success: false, message: err.message || 'Image upload failed' });
+        }
+        if (!req.file) {
+            return res.status(400).json({ success: false, message: 'No image file provided.' });
+        }
+        return res.json({
+            success: true,
+            imageUrl: `/uploads/images/${req.file.filename}`
+        });
+    });
+});
+
+router.get('/admin/settings', requireAdmin, async (req, res) => {
+    try {
+        const settings = await getStoreUpiSettings();
+        return res.json({ success: true, settings });
+    } catch (err) {
+        console.error('Error fetching store UPI settings:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load UPI settings.' });
+    }
+});
+
+router.put('/admin/settings', requireAdmin, handleOptionalImageUpload('qrImage'), async (req, res) => {
+    try {
+        const existing = await getStoreUpiSettings();
+        let customQrUrl = req.body?.customQrUrl !== undefined ? String(req.body.customQrUrl).trim() : existing.customQrUrl;
+        if (req.file) {
+            customQrUrl = `/uploads/images/${req.file.filename}`;
+        }
+
+        const settings = await saveStoreUpiSettings({
+            upiId: req.body?.upiId !== undefined ? req.body.upiId : existing.upiId,
+            payeeName: req.body?.payeeName !== undefined ? req.body.payeeName : existing.payeeName,
+            customQrUrl,
+            paymentInstructions: req.body?.paymentInstructions !== undefined ? req.body.paymentInstructions : existing.paymentInstructions
+        });
+
+        return res.json({ success: true, message: 'UPI QR payment settings saved!', settings });
+    } catch (err) {
+        console.error('Error saving store UPI settings:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to save UPI settings.' });
+    }
+});
+
+router.get('/admin/products', requireAdmin, async (req, res) => {
+    try {
+        const products = await listStoreProducts({ includeInactive: true });
+        return res.json({ success: true, products });
+    } catch (err) {
+        console.error('Error listing admin store products:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load products.' });
+    }
+});
+
+router.post('/admin/products', requireAdmin, async (req, res) => {
+    try {
+        const { title, description, category, productType, deliveryTimeline, price, originalPrice, imageUrl, stockQty, isActive } = req.body || {};
+        if (!title || !String(title).trim()) {
+            return res.status(400).json({ success: false, message: 'Service title is required.' });
+        }
+        if (!description || !String(description).trim()) {
+            return res.status(400).json({ success: false, message: 'Service description is required.' });
+        }
+        const numericPrice = Number(price);
+        if (Number.isNaN(numericPrice) || numericPrice < 0) {
+            return res.status(400).json({ success: false, message: 'Valid price is required.' });
+        }
+
+        const product = await createStoreProduct({
+            title,
+            description,
+            category: category || 'Digital Services',
+            productType: productType || 'service',
+            deliveryTimeline: deliveryTimeline || '24-48 Hours',
+            price: numericPrice,
+            originalPrice,
+            imageUrl,
+            stockQty,
+            isActive: isActive !== undefined ? Boolean(isActive) : true,
+            createdBy: req.authUser.email
+        });
+
+        return res.status(201).json({ success: true, message: 'Service added to CS Store!', product });
+    } catch (err) {
+        console.error('Error creating store product:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to add service.' });
+    }
+});
+
+router.put('/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+        const existing = await findStoreProductById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Service not found.' });
+        }
+        const updated = await updateStoreProductById(req.params.id, req.body || {});
+        return res.json({ success: true, message: 'Service updated!', product: updated });
+    } catch (err) {
+        console.error('Error updating store product:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to update service.' });
+    }
+});
+
+router.delete('/admin/products/:id', requireAdmin, async (req, res) => {
+    try {
+        const deleted = await deleteStoreProductById(req.params.id);
+        if (!deleted) {
+            return res.status(404).json({ success: false, message: 'Service not found.' });
+        }
+        return res.json({ success: true, message: 'Service deleted.' });
+    } catch (err) {
+        console.error('Error deleting store product:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to delete service.' });
+    }
+});
+
+router.get('/admin/orders', requireAdmin, async (req, res) => {
+    try {
+        const statusFilter = req.query.status ? String(req.query.status) : undefined;
+        const [allOrders, filteredOrders] = await Promise.all([
+            listAllStoreOrders(),
+            statusFilter && statusFilter !== 'all' ? listAllStoreOrders({ status: statusFilter }) : null
+        ]);
+
+        const counts = {
+            all: allOrders.length,
+            requested: 0,
+            accepted: 0,
+            payment_submitted: 0,
+            paid: 0,
+            fulfilled: 0,
+            rejected: 0,
+            cancelled: 0
+        };
+        for (const o of allOrders) {
+            if (counts[o.status] !== undefined) counts[o.status] += 1;
+        }
+
+        return res.json({
+            success: true,
+            orders: filteredOrders || allOrders,
+            counts
+        });
+    } catch (err) {
+        console.error('Error listing admin store orders:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load store orders.' });
+    }
+});
+
+// Admin Accept or Reject an Order Request
+router.put('/admin/orders/:id/decision', requireAdmin, async (req, res) => {
+    try {
+        const { decision, adminNote = '' } = req.body || {};
+        if (!['accept', 'reject'].includes(decision)) {
+            return res.status(400).json({ success: false, message: 'Decision must be "accept" or "reject".' });
+        }
+
+        const order = await findStoreOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+
+        if (decision === 'accept') {
+            if (order.status !== 'requested') {
+                return res.status(400).json({ success: false, message: 'Only requested orders can be accepted.' });
+            }
+            const updated = await updateStoreOrderById(order.id, {
+                status: 'accepted',
+                adminNote: String(adminNote || '').trim()
+            });
+            sendStoreOrderDecisionEmail(updated).catch(() => {});
+            return res.json({
+                success: true,
+                message: 'Order accepted! User can now pay via UPI QR.',
+                order: updated
+            });
+        }
+
+        // Reject allowed on requested or accepted (before payment)
+        if (!['requested', 'accepted'].includes(order.status)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cannot reject an order once payment has been submitted or fulfilled.'
+            });
+        }
+
+        const updated = await updateStoreOrderById(order.id, {
+            status: 'rejected',
+            adminNote: String(adminNote || '').trim()
+        });
+        sendStoreOrderDecisionEmail(updated).catch(() => {});
+        return res.json({
+            success: true,
+            message: 'Order rejected.',
+            order: updated
+        });
+    } catch (err) {
+        console.error('Error updating order decision:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to update order decision.' });
+    }
+});
+
+// Admin Verify (Confirm or Reject) User's Submitted UPI Payment
+router.put('/admin/orders/:id/payment-verify', requireAdmin, async (req, res) => {
+    try {
+        const { decision, adminNote = '' } = req.body || {};
+        if (!['approve', 'reject'].includes(decision)) {
+            return res.status(400).json({ success: false, message: 'Decision must be "approve" or "reject".' });
+        }
+
+        const order = await findStoreOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+        if (order.status !== 'payment_submitted') {
+            return res.status(400).json({
+                success: false,
+                message: 'Only orders with submitted payment proof can be verified.'
+            });
+        }
+
+        if (decision === 'approve') {
+            const updated = await updateStoreOrderById(order.id, {
+                status: 'paid',
+                paymentStatus: 'verified',
+                paidAt: new Date(),
+                adminNote: String(adminNote || '').trim()
+            });
+
+            // Decrement tracked stock if product has finite stock
+            if (order.productId) {
+                try {
+                    const product = await findStoreProductById(order.productId);
+                    if (product && product.stockQty > 0) {
+                        const nextStock = Math.max(0, product.stockQty - (order.quantity || 1));
+                        await updateStoreProductById(product.id, { stockQty: nextStock });
+                    }
+                } catch {}
+            }
+
+            sendStorePaymentDecisionEmail(updated, true).catch(() => {});
+            return res.json({
+                success: true,
+                message: 'Payment marked as Success! You can now Fulfill this order.',
+                order: updated
+            });
+        }
+
+        // Reject payment -> return to 'accepted' so user can re-submit valid UTR
+        const updated = await updateStoreOrderById(order.id, {
+            status: 'accepted',
+            paymentStatus: 'rejected',
+            adminNote: String(adminNote || 'UTR could not be verified. Please check and submit again.').trim()
+        });
+        sendStorePaymentDecisionEmail(updated, false).catch(() => {});
+        return res.json({
+            success: true,
+            message: 'Payment rejected. Order returned to Awaiting Payment so user can retry.',
+            order: updated
+        });
+    } catch (err) {
+        console.error('Error verifying payment:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to verify payment.' });
+    }
+});
+
+// Admin Fulfill a Paid Order
+router.put('/admin/orders/:id/fulfill', requireAdmin, async (req, res) => {
+    try {
+        const { fulfillmentLink = '', fulfillmentNote = '' } = req.body || {};
+        const order = await findStoreOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+        if (order.status !== 'paid') {
+            return res.status(400).json({
+                success: false,
+                message: 'Order can only be fulfilled after Payment Success.'
+            });
+        }
+
+        const updated = await updateStoreOrderById(order.id, {
+            status: 'fulfilled',
+            fulfillmentLink: String(fulfillmentLink || '').trim(),
+            fulfillmentNote: String(fulfillmentNote || 'Your order has been successfully fulfilled.').trim(),
+            fulfilledAt: new Date()
+        });
+
+        sendStoreOrderFulfilledEmail(updated).catch(() => {});
+
+        return res.json({
+            success: true,
+            message: 'Order fulfilled successfully!',
+            order: updated
+        });
+    } catch (err) {
+        console.error('Error fulfilling order:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to fulfill order.' });
+    }
+});
+
+export default router;

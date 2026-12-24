@@ -19,6 +19,7 @@ import Profile from './pages/Profile';
 import ThankYou from './pages/ThankYou';
 import KhataKit from './pages/KhataKit';
 import CSLocker from './pages/CSLocker';
+import Store from './pages/Store';
 import AppDashboard from './pages/AppDashboard';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import WorkspacePreferencesModal from './components/WorkspacePreferencesModal';
@@ -113,6 +114,7 @@ function AppRoutes() {
           <Route path="/thank-you" element={<Navigate to="/thankyou" replace />} />
           <Route path="/khatakit" element={<KhataKit />} />
           <Route path="/cslocker" element={<CSLocker />} />
+          <Route path="/store" element={<Store />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/terms" element={<PrivacyPolicy />} />

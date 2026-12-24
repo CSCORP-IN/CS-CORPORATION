@@ -1,7 +1,7 @@
 import API_BASE_URL from '../config';
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useArticles } from '../context/ArticleContext';
 import { useAuth } from '../context/AuthContext';
 import { getAuthHeaders } from '../utils/authToken';
@@ -9,16 +9,22 @@ import {
     Check, Trash2, Clock, ShieldCheck, Edit, ExternalLink, Users, 
     FileText, Mail, Phone, Calendar, Plus, X, Save, Sparkles, 
     LayoutDashboard, CheckCircle2, AlertTriangle, Shield, UserCheck,
-    GraduationCap, MessageSquare, ArrowRight, BookOpen, Layers, RefreshCw
+    GraduationCap, MessageSquare, ArrowRight, BookOpen, Layers, RefreshCw,
+    ShoppingBag, PackageCheck
 } from 'lucide-react';
+import AdminStoreManager from '../components/AdminStoreManager';
 import './Admin.css';
 
 const Admin = () => {
     const { articles, approveArticle, deleteArticle } = useArticles();
     const { isAuthenticated, user } = useAuth();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
 
-    const [activeTab, setActiveTab] = useState('articles'); // 'articles' | 'enquiries' | 'users'
+    const validTabs = ['articles', 'enquiries', 'users', 'store_orders', 'store_products'];
+    const initialTabParam = searchParams.get('tab');
+    const [activeTab, setActiveTab] = useState(validTabs.includes(initialTabParam) ? initialTabParam : 'articles');
+    const [storeOrderCounts, setStoreOrderCounts] = useState({ all: 0, requested: 0, payment_submitted: 0, paid: 0 });
     const [users, setUsers] = useState([]);
     const [loadingUsers, setLoadingUsers] = useState(false);
 
@@ -59,7 +65,22 @@ const Admin = () => {
     useEffect(() => {
         fetchEnquiries();
         fetchUsers();
+        fetchStoreOrderCounts();
     }, []);
+
+    const fetchStoreOrderCounts = async () => {
+        try {
+            const response = await fetch(`${API_BASE_URL}/api/store/admin/orders`, {
+                headers: getAuthHeaders()
+            });
+            const data = await response.json();
+            if (data.success && data.counts) {
+                setStoreOrderCounts(data.counts);
+            }
+        } catch (error) {
+            console.error('Error fetching store order counts:', error);
+        }
+    };
 
     const fetchUsers = async () => {
         setLoadingUsers(true);
@@ -281,11 +302,45 @@ const Admin = () => {
                         <span className="stat-title">Registered Users</span>
                     </div>
                 </div>
+
+                <div className="analytics-stat-card glass-card" style={{ cursor: 'pointer' }} onClick={() => setActiveTab('store_orders')}>
+                    <div className="stat-icon-wrap amber">
+                        <PackageCheck size={20} />
+                    </div>
+                    <div className="stat-text">
+                        <span className="stat-number">{storeOrderCounts.all || 0}</span>
+                        <span className="stat-title">
+                            Store Orders ({(storeOrderCounts.requested || 0) + (storeOrderCounts.payment_submitted || 0) + (storeOrderCounts.paid || 0)} Action)
+                        </span>
+                    </div>
+                </div>
             </div>
 
             {/* Segmented Tab Navigation with Horizontal Swipe Support */}
             <div className="admin-segmented-tabs-wrap">
                 <div className="admin-segmented-tabs glass">
+                    <button
+                        className={`seg-tab-btn ${activeTab === 'store_orders' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('store_orders')}
+                    >
+                        <PackageCheck size={16} />
+                        <span className="tab-label-full">Order Management</span>
+                        <span className="tab-label-short">Orders</span>
+                        <span className="tab-count-pill">{storeOrderCounts.all || 0}</span>
+                        {((storeOrderCounts.requested || 0) + (storeOrderCounts.payment_submitted || 0)) > 0 && (
+                            <span className="tab-bubble-badge">
+                                {(storeOrderCounts.requested || 0) + (storeOrderCounts.payment_submitted || 0)} pending
+                            </span>
+                        )}
+                    </button>
+                    <button
+                        className={`seg-tab-btn ${activeTab === 'store_products' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('store_products')}
+                    >
+                        <ShoppingBag size={16} />
+                        <span className="tab-label-full">CS Store &amp; UPI QR</span>
+                        <span className="tab-label-short">Store</span>
+                    </button>
                     <button
                         className={`seg-tab-btn ${activeTab === 'articles' ? 'active' : ''}`}
                         onClick={() => setActiveTab('articles')}
@@ -316,6 +371,20 @@ const Admin = () => {
                     </button>
                 </div>
             </div>
+
+            {/* TAB: CS STORE ORDER MANAGEMENT */}
+            {activeTab === 'store_orders' && (
+                <div className="admin-tab-content animate-fade-in">
+                    <AdminStoreManager mode="orders" onCountsChange={setStoreOrderCounts} />
+                </div>
+            )}
+
+            {/* TAB: CS STORE PRODUCTS & UPI QR SETTINGS */}
+            {activeTab === 'store_products' && (
+                <div className="admin-tab-content animate-fade-in">
+                    <AdminStoreManager mode="products" onCountsChange={setStoreOrderCounts} />
+                </div>
+            )}
 
             {/* TAB 1: ARTICLES MANAGEMENT */}
             {activeTab === 'articles' && (
