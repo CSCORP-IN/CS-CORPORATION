@@ -174,12 +174,12 @@ export const AuthProvider = ({ children }) => {
         }
     };
 
-    const resendOtp = async (email) => {
+    const resendOtp = async (email, purpose = 'signup') => {
         try {
             const response = await fetch(`${API_BASE_URL}/api/resend-otp`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email })
+                body: JSON.stringify({ email, purpose })
             });
             const data = await response.json();
             return data;

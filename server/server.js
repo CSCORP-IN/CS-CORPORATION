@@ -179,6 +179,14 @@ const otpVerifyRateLimiter = rateLimit({
     message: { success: false, message: 'Too many OTP verification attempts. Please wait 15 minutes and request a new OTP.' }
 });
 
+const otpResendRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    limit: 5,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many OTP resend requests. Please wait a few minutes.' }
+});
+
 const publicFormRateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     limit: 15,
@@ -591,18 +599,42 @@ app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
     }
 });
 
-// Resend OTP
-app.post('/api/resend-otp', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
-    const { email } = req.body;
+// Resend OTP (works for both Signup & Password Reset ONLY when a Turnstile-verified OTP session already exists + 45s cooldown)
+app.post('/api/resend-otp', otpResendRateLimiter, rejectBotHoneypot, async (req, res) => {
+    const { email, purpose = 'signup' } = req.body || {};
+    const cleanInput = String(email || '').trim().toLowerCase();
+    if (!cleanInput) {
+        return res.status(400).json({ success: false, message: 'Email is required.' });
+    }
 
     try {
-        const user = await findUserByEmail(email);
+        const user = purpose === 'reset'
+            ? await findUserForPasswordReset(cleanInput)
+            : await findUserByEmail(cleanInput);
+
         if (!user) {
-            return res.status(404).json({ success: false, message: 'User not found.' });
+            return res.status(200).json({ success: true, message: 'If an eligible OTP session exists, a fresh 6-digit OTP has been sent.' });
         }
 
-        if (user.isVerified) {
+        if (purpose !== 'reset' && user.isVerified) {
             return res.status(400).json({ success: false, message: 'Account is already verified.' });
+        }
+
+        // Enforce 45-second server-side cooldown between OTP emails (otpExpiry is set to now + 10 min)
+        if (user.otpExpiry) {
+            const issuedAtApprox = new Date(user.otpExpiry).getTime() - 10 * 60 * 1000;
+            if (Date.now() - issuedAtApprox < 40 * 1000) {
+                return res.status(429).json({
+                    success: false,
+                    message: 'Please wait a moment before requesting another OTP.'
+                });
+            }
+        } else if (purpose === 'reset') {
+            // Do not initiate a fresh password-reset OTP without passing Turnstile on /api/forgot-password
+            return res.status(400).json({
+                success: false,
+                message: 'Please restart Forgot Password verification to request a new OTP.'
+            });
         }
 
         const otp = generateSecureOtp();
@@ -612,12 +644,16 @@ app.post('/api/resend-otp', authRateLimiter, rejectBotHoneypot, verifyTurnstileM
             otpAttempts: 0
         });
 
-        await sendOTPEmail(user.email, otp, user.firstName);
+        if (purpose === 'reset') {
+            await sendPasswordResetOTPEmail(user.email, otp, user.firstName || user.username || 'User');
+        } else {
+            await sendOTPEmail(user.email, otp, user.firstName);
+        }
 
-        res.json({ success: true, message: 'A fresh 6-digit OTP has been sent to your email.' });
+        return res.json({ success: true, message: 'A fresh 6-digit OTP has been sent to your email.' });
     } catch (error) {
         console.error('Resend OTP error:', error);
-        res.status(500).json({ success: false, message: 'Server error during OTP resend' });
+        return res.status(500).json({ success: false, message: 'Server error during OTP resend' });
     }
 });
 

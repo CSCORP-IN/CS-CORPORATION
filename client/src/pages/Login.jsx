@@ -119,7 +119,7 @@ const Login = () => {
                 if (res.success) {
                     setOtpEmail(res.email || formData.username);
                     setIsOtpSent(true);
-                    setResendTimer(30);
+                    setResendTimer(45);
                     setInfoMessage(res.message || 'A 6-digit OTP has been sent to your email.');
                 } else {
                     setError(res.message || 'Registration failed');
@@ -223,7 +223,7 @@ const Login = () => {
             if (res.success) {
                 setForgotEmail(res.email || trimmed);
                 setForgotStep('otp');
-                setResendTimer(30);
+                setResendTimer(45);
                 setInfoMessage(res.message || 'A 6-digit OTP has been sent to your registered email.');
             } else {
                 setError(res.message || 'No account found with this email address.');
@@ -243,7 +243,7 @@ const Login = () => {
         setInfoMessage('');
         setLoading(true);
         try {
-            const res = await forgotPassword(forgotEmail);
+            const res = await resendOtp(forgotEmail, 'reset');
             if (res.success) {
                 setResendTimer(45);
                 setInfoMessage(res.message || 'A fresh 6-digit OTP has been sent to your email.');
