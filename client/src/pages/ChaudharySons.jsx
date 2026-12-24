@@ -8,9 +8,11 @@ import {
 } from 'lucide-react';
 import API_BASE_URL from '../config';
 import TurnstileWidget, { BotHoneypot } from '../components/TurnstileWidget';
+import { getAnkitExperienceLabel } from '../utils/experience';
 import './ChaudharySons.css';
 
 const ChaudharySons = () => {
+    const ankitExpLabel = getAnkitExperienceLabel();
     const [copiedEmail, setCopiedEmail] = useState(false);
     const [contactForm, setContactForm] = useState({ name: '', email: '', subject: '', message: '' });
     const [contactStatus, setContactStatus] = useState(null);
@@ -163,7 +165,7 @@ const ChaudharySons = () => {
             roleBadge: 'EAM ARCHITECT & TECHNICAL FOUNDER',
             badgeColor: '#f97316',
             icon: Sparkles,
-            desc: 'Lead Enterprise Asset Management Architect with 4+ years of specialized engineering mastery across IBM Maximo, Java EE development, MIF enterprise integrations, Jython automation scripts, MAS 8.x digital transformation, and modern AI copilot tools.',
+            desc: `Lead Enterprise Asset Management Architect with ${ankitExpLabel} years of specialized engineering mastery across IBM Maximo, Java EE development, MIF enterprise integrations, Jython automation scripts, MAS 8.x digital transformation, and modern AI copilot tools.`,
             expertise: ['IBM Maximo EAM', 'Java EE & Jython Automation', 'MIF Integration Architecture', 'Generative AI Developer Tools'],
             quote: '“Engineering resilient, high-performance enterprise systems with precision, scalability, and automated intelligence.”',
             portfolioLink: '/ankit-chaudhary',

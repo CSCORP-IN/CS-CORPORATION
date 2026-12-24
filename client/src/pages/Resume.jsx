@@ -6,9 +6,11 @@ import {
     Code, Terminal, Database, CheckCircle2, Award, ExternalLink
 } from 'lucide-react';
 import API_BASE_URL from '../config';
+import { getAnkitExperienceLabel } from '../utils/experience';
 import './Resume.css';
 
 const Resume = () => {
+    const expLabel = getAnkitExperienceLabel();
     const handlePrint = () => {
         window.print();
     };
@@ -43,7 +45,7 @@ const Resume = () => {
                         <h1 className="resume-name">Ankit Chaudhary</h1>
                         <h2 className="resume-role text-gradient-primary">Java Developer & IBM Maximo Specialist</h2>
                         <p className="resume-tagline">
-                            Accomplished Software Engineer with 4+ years of expertise in enterprise architecture, 
+                            Accomplished Software Engineer with {expLabel} years of expertise in enterprise architecture, 
                             IBM Maximo Enterprise Asset Management (EAM), and full-stack backend development.
                         </p>
                     </div>
@@ -74,7 +76,7 @@ const Resume = () => {
                             </h3>
                             <div className="section-text-paragraphs">
                                 <p className="section-text">
-                                    Results-driven <strong>IBM Maximo Developer</strong> with 4+ years of experience in designing, developing, customizing, enhancing, and supporting enterprise-grade Maximo solutions. Strong technical expertise in <strong>IBM Maximo, Java, Python, SQL, BIRT Reporting, Application Designer, Database Configuration, Workflows, Domains, Automation Scripts, and Integration Framework (MIF)</strong>.
+                                    Results-driven <strong>IBM Maximo Developer</strong> with {expLabel} years of experience in designing, developing, customizing, enhancing, and supporting enterprise-grade Maximo solutions. Strong technical expertise in <strong>IBM Maximo, Java, Python, SQL, BIRT Reporting, Application Designer, Database Configuration, Workflows, Domains, Automation Scripts, and Integration Framework (MIF)</strong>.
                                 </p>
                                 <p className="section-text">
                                     Proven ability to deliver scalable and efficient solutions aligned with business requirements, with hands-on experience in enterprise application development, production support, troubleshooting, and performance optimization. Experienced in leveraging <strong>Generative AI and AI-assisted development</strong> to implement client-focused use cases, automate business processes, improve operational efficiency, and enhance user experience.
@@ -250,7 +252,7 @@ const Resume = () => {
                                 <Award size={16} className="title-icon" /> Highlights
                             </h3>
                             <ul className="highlights-list">
-                                <li>4+ Years Enterprise Delivery</li>
+                                <li>{expLabel} Years Enterprise Delivery</li>
                                 <li>Defense-Grade MRO Expertise</li>
                                 <li>Live Technical Trainer & Author</li>
                                 <li>Knowledge Hub Creator</li>

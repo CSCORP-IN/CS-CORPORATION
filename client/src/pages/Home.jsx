@@ -8,9 +8,11 @@ import {
     ArrowUpRight, MapPin, Play, Pause, ChevronRight, Volume2, Award, 
     Zap, Flame, Compass, ArrowUp, Monitor, CheckCircle, RefreshCw, Eye
 } from 'lucide-react';
+import { getAnkitExperienceLabel } from '../utils/experience';
 import './Home.css';
 
 const Home = () => {
+    const expLabel = getAnkitExperienceLabel();
     // Dynamic Typewriter / Morphing Role Switcher
     const roles = [
         "Enterprise Maximo & EAM Architect",
@@ -54,7 +56,7 @@ const Home = () => {
             icon: Shield,
             content: (
                 <>
-                    Results-driven <strong>IBM Maximo Developer</strong> with 4+ years of experience in designing, developing, customizing, enhancing, and supporting enterprise-grade Maximo solutions. Strong technical expertise in <strong>IBM Maximo, Java, Python, SQL, BIRT Reporting, Application Designer, Database Configuration, Workflows, Domains, Automation Scripts, and Integration Framework (MIF)</strong>. Proven ability to deliver scalable and efficient solutions aligned with business requirements, with hands-on experience in enterprise application development, production support, troubleshooting, and performance optimization.
+                    Results-driven <strong>IBM Maximo Developer</strong> with {expLabel} years of experience in designing, developing, customizing, enhancing, and supporting enterprise-grade Maximo solutions. Strong technical expertise in <strong>IBM Maximo, Java, Python, SQL, BIRT Reporting, Application Designer, Database Configuration, Workflows, Domains, Automation Scripts, and Integration Framework (MIF)</strong>. Proven ability to deliver scalable and efficient solutions aligned with business requirements, with hands-on experience in enterprise application development, production support, troubleshooting, and performance optimization.
                 </>
             )
         },
@@ -345,7 +347,7 @@ const Home = () => {
                                 <Award size={20} color="#f59e0b" />
                             </div>
                             <div className="metric-chip-data">
-                                <h3>4+ Years</h3>
+                                <h3>{expLabel} Years</h3>
                                 <p>Enterprise Consulting</p>
                             </div>
                         </div>
@@ -549,7 +551,7 @@ const Home = () => {
                         </div>
                         <h2 className="section-main-heading">Enterprise Experience Roadmap</h2>
                         <p className="section-sub-copy">
-                            A proven track record of 4+ years delivering scalable IBM Maximo architectures, GenAI tooling, and enterprise ERP solutions.
+                            A proven track record of {expLabel} years delivering scalable IBM Maximo architectures, GenAI tooling, and enterprise ERP solutions.
                         </p>
                     </div>
 
