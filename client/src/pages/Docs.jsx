@@ -5,7 +5,7 @@ import {
     BookOpen, Search, X, ChevronRight, ChevronDown, CheckCircle2, 
     Copy, Check, ArrowLeft, ArrowRight, ExternalLink, Sparkles, 
     FileCode, Server, Terminal, Shield, Cpu, Layers, Menu, CornerDownRight,
-    Languages, Globe, Lock, LogIn, UserPlus, Zap, ShieldCheck, Database, Smartphone
+    Languages, Globe, Lock, LogIn, UserPlus, Zap, ShieldCheck, Database, Smartphone, Wrench
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { docsToc, docsPages } from '../data/docsData';
@@ -123,6 +123,7 @@ const sectionIcons = {
     'sectionPart8': Zap,
     'sectionPart9': Database,
     'sectionPart10': Smartphone,
+    'sectionPart11': Wrench,
     'default': BookOpen
 };
 
