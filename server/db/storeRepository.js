@@ -31,19 +31,32 @@ export const generateOrderNumber = () => {
 // ==========================================================
 // STORE MEDIA (Persistent Binary Images in MongoDB ONLY)
 // ==========================================================
-export const saveStoreMedia = async ({ buffer, mimeType, originalName = '' }) => {
+export const saveStoreMedia = async ({
+    buffer,
+    mimeType,
+    originalName = '',
+    visibility = 'public',
+    ownerUserId = '',
+    ownerEmail = '',
+    orderId = ''
+}) => {
     if (mongoose.connection.readyState !== 1) {
         throw new Error('MongoDB is not connected. Cannot store cover/proof image right now.');
     }
     const cleanMime = String(mimeType || 'image/png').trim().slice(0, 100);
     const cleanName = String(originalName || '').trim().slice(0, 255);
+    const cleanVis = visibility === 'private' ? 'private' : 'public';
 
     const doc = await StoreMedia.create({
         mimeType: cleanMime,
         originalName: cleanName,
+        visibility: cleanVis,
+        ownerUserId: String(ownerUserId || '').trim(),
+        ownerEmail: String(ownerEmail || '').trim().toLowerCase(),
+        orderId: String(orderId || '').trim(),
         data: buffer
     });
-    return { id: doc._id.toString(), mimeType: cleanMime, originalName: cleanName };
+    return { id: doc._id.toString(), mimeType: cleanMime, originalName: cleanName, visibility: cleanVis };
 };
 
 export const findStoreMediaById = async (id) => {
@@ -57,6 +70,10 @@ export const findStoreMediaById = async (id) => {
         id: doc._id.toString(),
         mimeType: doc.mimeType,
         originalName: doc.originalName,
+        visibility: doc.visibility === 'private' ? 'private' : 'public',
+        ownerUserId: doc.ownerUserId || '',
+        ownerEmail: doc.ownerEmail || '',
+        orderId: doc.orderId || '',
         data: doc.data
     };
 };
@@ -539,6 +556,65 @@ export const createStoreOrder = async (data) => {
         paymentStatus: 'unpaid'
     });
     return mapOrderDoc(doc);
+};
+
+export const findExistingOrderByUtr = async (utr, excludeOrderId = '') => {
+    const cleanUtr = String(utr || '').trim().toLowerCase();
+    const cleanExclude = String(excludeOrderId || '').trim();
+    if (!cleanUtr) return null;
+
+    if (isMySQLConnected()) {
+        const [rows] = await getPool().execute(
+            `SELECT id, order_number, status FROM store_orders
+             WHERE LOWER(payment_utr) = ?
+               AND status IN ('payment_submitted', 'paid', 'fulfilled')
+               AND id <> ?
+             LIMIT 1`,
+            [cleanUtr, cleanExclude]
+        );
+        return rows[0] ? { id: rows[0].id, orderNumber: rows[0].order_number, status: rows[0].status } : null;
+    }
+
+    const escaped = cleanUtr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const query = {
+        paymentUtr: { $regex: new RegExp(`^${escaped}$`, 'i') },
+        status: { $in: ['payment_submitted', 'paid', 'fulfilled'] }
+    };
+    if (cleanExclude && mongoose.Types.ObjectId.isValid(cleanExclude)) {
+        query._id = { $ne: cleanExclude };
+    }
+    const doc = await StoreOrder.findOne(query).select('_id orderNumber status');
+    return doc ? { id: doc._id.toString(), orderNumber: doc.orderNumber, status: doc.status } : null;
+};
+
+export const countOpenRequestedOrdersForUser = async ({ userId, email }) => {
+    const cleanUserId = String(userId || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (isMySQLConnected()) {
+        const conditions = [];
+        const params = [];
+        if (cleanUserId) {
+            conditions.push('user_id = ?');
+            params.push(cleanUserId);
+        }
+        if (cleanEmail) {
+            conditions.push('LOWER(user_email) = ?');
+            params.push(cleanEmail);
+        }
+        if (conditions.length === 0) return 0;
+        const [rows] = await getPool().execute(
+            `SELECT COUNT(*) AS cnt FROM store_orders WHERE status = 'requested' AND (${conditions.join(' OR ')})`,
+            params
+        );
+        return Number(rows[0]?.cnt || 0);
+    }
+
+    const orClauses = [];
+    if (cleanUserId) orClauses.push({ userId: cleanUserId });
+    if (cleanEmail) orClauses.push({ userEmail: cleanEmail });
+    if (orClauses.length === 0) return 0;
+    return await StoreOrder.countDocuments({ status: 'requested', $or: orClauses });
 };
 
 export const findStoreOrderById = async (id) => {

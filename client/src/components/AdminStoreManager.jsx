@@ -17,6 +17,8 @@ const resolveMediaUrl = (url) => {
     return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
+const isSafeHttpUrl = (url) => /^https?:\/\//i.test(String(url || '').trim());
+
 const STATUS_LABELS = {
     requested: 'Order Requested',
     accepted: 'Accepted • Awaiting Payment',
@@ -43,6 +45,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [orderFilter, setOrderFilter] = useState('all');
     const [loadingOrders, setLoadingOrders] = useState(false);
     const [busyOrderId, setBusyOrderId] = useState(null);
+    const [openingProofOrderId, setOpeningProofOrderId] = useState(null);
 
     // Order Decision / Fulfill Modals
     const [actionModal, setActionModal] = useState(null); // { type: 'reject_order' | 'reject_payment' | 'fulfill', order }
@@ -170,6 +173,28 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     };
 
     // Order Actions
+    const handleOpenAdminPaymentProof = async (order) => {
+        const orderId = order.id || order._id;
+        if (!orderId || openingProofOrderId) return;
+        setOpeningProofOrderId(orderId);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/orders/${orderId}/proof-token`, {
+                method: 'POST',
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.url) {
+                window.open(resolveMediaUrl(data.url), '_blank', 'noopener,noreferrer');
+            } else {
+                setFeedback({ type: 'error', message: data.message || 'Unable to open payment screenshot.' });
+            }
+        } catch {
+            setFeedback({ type: 'error', message: 'Network error while opening payment screenshot.' });
+        } finally {
+            setOpeningProofOrderId(null);
+        }
+    };
+
     const handleAcceptOrder = async (order) => {
         const orderId = order.id || order._id;
         setBusyOrderId(orderId);
@@ -562,15 +587,16 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                                     </div>
                                                 </div>
                                                 {order.paymentProofUrl && (
-                                                    <a
-                                                        href={resolveMediaUrl(order.paymentProofUrl)}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
+                                                    <button
+                                                        type="button"
                                                         className="adm-proof-thumb-link"
+                                                        style={{ cursor: 'pointer' }}
+                                                        disabled={openingProofOrderId === orderId}
+                                                        onClick={() => handleOpenAdminPaymentProof(order)}
                                                     >
                                                         <ExternalLink size={14} />
-                                                        <span>View Payment Screenshot</span>
-                                                    </a>
+                                                        <span>{openingProofOrderId === orderId ? 'Opening...' : 'View Payment Screenshot'}</span>
+                                                    </button>
                                                 )}
                                             </div>
                                         )}
@@ -586,7 +612,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                                             <div className="store-order-note-box success">
                                                 <strong>Fulfillment Delivery Sent:</strong>
                                                 {order.fulfillmentNote && <span>{order.fulfillmentNote}</span>}
-                                                {order.fulfillmentLink && (
+                                                {order.fulfillmentLink && isSafeHttpUrl(order.fulfillmentLink) && (
                                                     <a href={order.fulfillmentLink} target="_blank" rel="noopener noreferrer" className="store-fulfillment-link">
                                                         {order.fulfillmentLink} <ExternalLink size={13} />
                                                     </a>

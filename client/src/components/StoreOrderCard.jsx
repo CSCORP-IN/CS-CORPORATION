@@ -4,12 +4,18 @@ import {
     ExternalLink, AlertCircle, ShoppingBag, Ban
 } from 'lucide-react';
 import API_BASE_URL from '../config';
+import { getAuthHeaders } from '../utils/authToken';
 import './StoreShared.css';
 
 const resolveMediaUrl = (url) => {
     if (!url) return '';
     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
     return `${API_BASE_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+};
+
+const isSafeHttpUrl = (url) => {
+    const val = String(url || '').trim();
+    return /^https?:\/\//i.test(val);
 };
 
 const STATUS_META = {
@@ -24,7 +30,30 @@ const STATUS_META = {
 
 const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
     const [imgFailed, setImgFailed] = useState(false);
+    const [openingProof, setOpeningProof] = useState(false);
     const status = order.status || 'requested';
+
+    const handleOpenPaymentProof = async () => {
+        const orderId = order.id || order._id;
+        if (!orderId || openingProof) return;
+        setOpeningProof(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/orders/${orderId}/proof-token`, {
+                method: 'POST',
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.url) {
+                window.open(resolveMediaUrl(data.url), '_blank', 'noopener,noreferrer');
+            } else {
+                alert(data.message || 'Unable to open payment screenshot.');
+            }
+        } catch {
+            alert('Network error while opening payment screenshot.');
+        } finally {
+            setOpeningProof(false);
+        }
+    };
     const meta = STATUS_META[status] || STATUS_META.requested;
     const StatusIcon = meta.icon;
 
@@ -140,14 +169,23 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
                         {order.paymentProofUrl && (
                             <>
                                 {' • '}
-                                <a
-                                    href={resolveMediaUrl(order.paymentProofUrl)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    style={{ color: 'inherit', fontWeight: 700, textDecoration: 'underline' }}
+                                <button
+                                    type="button"
+                                    onClick={handleOpenPaymentProof}
+                                    disabled={openingProof}
+                                    style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: 0,
+                                        color: 'inherit',
+                                        fontWeight: 700,
+                                        textDecoration: 'underline',
+                                        cursor: 'pointer',
+                                        fontSize: 'inherit'
+                                    }}
                                 >
-                                    View Screenshot
-                                </a>
+                                    {openingProof ? 'Opening...' : 'View Screenshot'}
+                                </button>
                             </>
                         )}
                     </span>
@@ -158,7 +196,7 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
                 <div className="store-order-note-box success">
                     <strong><PackageCheck size={15} style={{ display: 'inline', marginRight: 5 }} />Fulfillment &amp; Delivery Details:</strong>
                     {order.fulfillmentNote && <span style={{ whiteSpace: 'pre-wrap' }}>{order.fulfillmentNote}</span>}
-                    {order.fulfillmentLink && (
+                    {order.fulfillmentLink && isSafeHttpUrl(order.fulfillmentLink) && (
                         <a
                             href={order.fulfillmentLink}
                             target="_blank"

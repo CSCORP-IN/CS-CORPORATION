@@ -843,11 +843,14 @@ export const sendStorePaymentDecisionEmail = async (order, approved) => {
 
 export const sendStoreOrderFulfilledEmail = async (order) => {
     const frontendUrl = getPrimaryFrontendUrl();
+    const safeFulfillmentHref = /^https?:\/\//i.test(String(order.fulfillmentLink || '').trim())
+        ? String(order.fulfillmentLink).trim()
+        : '';
     const deliveryBlock = `
         <div style="background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 12px; padding: 16px; margin-top: 14px; font-size: 13px; color: #064e3b;">
             <strong style="display: block; margin-bottom: 6px; font-size: 14px;">📦 Fulfillment &amp; Delivery Details</strong>
             ${order.fulfillmentNote ? `<p style="margin: 0 0 8px 0; white-space: pre-wrap;">${escapeHtml(order.fulfillmentNote)}</p>` : ''}
-            ${order.fulfillmentLink ? `<p style="margin: 0;"><strong>Access / Delivery Link:</strong> <a href="${escapeHtml(order.fulfillmentLink)}" style="color: #047857; font-weight: 700;">${escapeHtml(order.fulfillmentLink)}</a></p>` : ''}
+            ${safeFulfillmentHref ? `<p style="margin: 0;"><strong>Access / Delivery Link:</strong> <a href="${escapeHtml(safeFulfillmentHref)}" style="color: #047857; font-weight: 700;">${escapeHtml(safeFulfillmentHref)}</a></p>` : ''}
         </div>
     `;
 

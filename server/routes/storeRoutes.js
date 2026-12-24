@@ -1,7 +1,16 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import path from 'path';
-import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import {
+    requireAuth,
+    requireAdmin,
+    signStoreProofToken,
+    verifyStoreProofToken,
+    extractTokenFromRequest,
+    verifyTokenString,
+    isRequestFromAdmin
+} from '../middleware/auth.js';
 import { findUserById, findUserByEmail } from '../db/userRepository.js';
 import {
     saveStoreMedia,
@@ -15,6 +24,8 @@ import {
     deleteStoreProductById,
     createStoreOrder,
     findStoreOrderById,
+    findExistingOrderByUtr,
+    countOpenRequestedOrdersForUser,
     listStoreOrdersForUser,
     listAllStoreOrders,
     updateStoreOrderById
@@ -31,6 +42,67 @@ const router = express.Router();
 
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const MAX_OPEN_REQUESTED_ORDERS = 5;
+
+const storeOrderRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many order requests. Please wait a few minutes before trying again.' }
+});
+
+const storePaymentRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many payment submission attempts. Please try again shortly.' }
+});
+
+/**
+ * Inspect actual binary magic bytes to prevent MIME/extension spoofing (e.g., HTML/SVG masquerading as PNG).
+ */
+const detectImageMimeFromBuffer = (buf) => {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+    // JPEG: FF D8 FF
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+        buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+        buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    ) return 'image/png';
+    // GIF: GIF87a or GIF89a
+    if (
+        buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38 &&
+        (buf[4] === 0x37 || buf[4] === 0x39) && buf[5] === 0x61
+    ) return 'image/gif';
+    // WEBP: RIFF....WEBP
+    if (
+        buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+        buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    ) return 'image/webp';
+    return null;
+};
+
+const isSafeHttpUrl = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return true;
+    try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+        return false;
+    }
+};
+
+const isSafeImageUrl = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return true;
+    if (/^\/api\/store\/media\/[a-f0-9]{24}$/i.test(val)) return true;
+    if (/^\/uploads\/images\/[a-zA-Z0-9._-]+$/.test(val)) return true;
+    return isSafeHttpUrl(val);
+};
 
 // Use memory storage and persist product cover & payment proof images in MongoDB
 // so uploaded media survives every git redeploy without bloating MySQL.
@@ -47,15 +119,56 @@ const storeImageUpload = multer({
     }
 });
 
-// Serve persistent store images stored in DB
+// Serve persistent store images stored in MongoDB:
+// - Public covers: freely accessible with sandbox CSP + immutable cache
+// - Private payment proof screenshots: require valid scoped proof token (?pt=) OR verified owner/admin Bearer token
 router.get('/media/:id', async (req, res) => {
     try {
         const media = await findStoreMediaById(req.params.id);
         if (!media || !media.data) {
             return res.status(404).json({ success: false, message: 'Image not found.' });
         }
+
+        if (media.visibility === 'private') {
+            let authorized = false;
+            const proofToken = typeof req.query?.pt === 'string' ? req.query.pt.trim() : '';
+
+            if (proofToken) {
+                const decoded = verifyStoreProofToken(proofToken, media.id);
+                if (decoded) {
+                    const isOwner = media.ownerEmail && decoded.email === media.ownerEmail.toLowerCase();
+                    const isAdminViewer = decoded.role === 'admin';
+                    if (isOwner || isAdminViewer) {
+                        authorized = true;
+                    }
+                }
+            } else {
+                const bearer = extractTokenFromRequest(req);
+                const decoded = verifyTokenString(bearer);
+                if (decoded) {
+                    if (media.ownerEmail && decoded.email === media.ownerEmail.toLowerCase()) {
+                        authorized = true;
+                    } else if (await isRequestFromAdmin(req)) {
+                        authorized = true;
+                    }
+                }
+            }
+
+            if (!authorized) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Forbidden: Private payment proof requires authorization.'
+                });
+            }
+
+            res.setHeader('Cache-Control', 'private, no-store');
+        } else {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+
         res.setHeader('Content-Type', media.mimeType || 'image/png');
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
         res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         return res.send(media.data);
     } catch (err) {
@@ -122,7 +235,7 @@ router.get('/products/:id', async (req, res) => {
 // ==========================================================
 // LOGGED-IN USER ORDER & UPI QR PAYMENT ENDPOINTS
 // ==========================================================
-router.post('/orders', requireAuth, async (req, res) => {
+router.post('/orders', requireAuth, storeOrderRateLimiter, async (req, res) => {
     try {
         const { productId, quantity = 1, phone = '', customerNote = '' } = req.body || {};
         if (!productId) {
@@ -132,6 +245,18 @@ router.post('/orders', requireAuth, async (req, res) => {
         const qty = Math.floor(Number(quantity) || 1);
         if (qty < 1 || qty > 50) {
             return res.status(400).json({ success: false, message: 'Quantity must be between 1 and 50.' });
+        }
+
+        // Prevent order request spam / Admin email flooding
+        const openRequests = await countOpenRequestedOrdersForUser({
+            userId: req.authUser.id,
+            email: req.authUser.email
+        });
+        if (openRequests >= MAX_OPEN_REQUESTED_ORDERS) {
+            return res.status(429).json({
+                success: false,
+                message: `You already have ${MAX_OPEN_REQUESTED_ORDERS} pending order requests awaiting review. Please wait for approval or cancel an existing request.`
+            });
         }
 
         const product = await findStoreProductById(productId);
@@ -178,7 +303,6 @@ router.post('/orders', requireAuth, async (req, res) => {
             quantity: qty
         });
 
-        // Fire-and-forget email notifications (Admin alert + User confirmation)
         sendStoreOrderRequestedEmails(order).catch(() => {});
 
         return res.status(201).json({
@@ -223,6 +347,45 @@ router.post('/orders/:id/cancel', requireAuth, async (req, res) => {
     } catch (err) {
         console.error('Error cancelling order:', err.message);
         return res.status(500).json({ success: false, message: 'Failed to cancel order.' });
+    }
+});
+
+// Issue short-lived (3 min) signed preview URL for a private payment proof screenshot (owner or admin only)
+router.post('/orders/:id/proof-token', requireAuth, async (req, res) => {
+    try {
+        const order = await findStoreOrderById(req.params.id);
+        if (!order) {
+            return res.status(404).json({ success: false, message: 'Order not found.' });
+        }
+
+        const isOwner = isOrderOwnedByAuthUser(order, req.authUser);
+        const isAdmin = req.authUser.role === 'admin';
+        if (!isOwner && !isAdmin) {
+            return res.status(403).json({ success: false, message: 'Access denied.' });
+        }
+
+        const rawUrl = String(order.paymentProofUrl || '').trim();
+        const match = rawUrl.match(/^\/api\/store\/media\/([a-f0-9]{24})$/i);
+        if (!match) {
+            return res.status(404).json({ success: false, message: 'No stored payment screenshot found for this order.' });
+        }
+
+        const mediaId = match[1];
+        const token = signStoreProofToken({
+            mediaId,
+            orderId: order.id,
+            email: req.authUser.email,
+            role: req.authUser.role
+        });
+
+        return res.json({
+            success: true,
+            url: `/api/store/media/${mediaId}?pt=${encodeURIComponent(token)}`,
+            expiresInSeconds: 180
+        });
+    } catch (err) {
+        console.error('Error issuing proof token:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to generate screenshot preview link.' });
     }
 });
 
@@ -274,8 +437,8 @@ router.get('/orders/:id/payment-qr', requireAuth, async (req, res) => {
     }
 });
 
-// Submit UPI UTR + optional payment screenshot
-router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload('proof'), async (req, res) => {
+// Submit UPI UTR + MANDATORY payment screenshot (stored privately in MongoDB, never accepts client-supplied proof URL)
+router.post('/orders/:id/payment/submit', requireAuth, storePaymentRateLimiter, handleOptionalImageUpload('proof'), async (req, res) => {
     try {
         const order = await findStoreOrderById(req.params.id);
         if (!order || !isOrderOwnedByAuthUser(order, req.authUser)) {
@@ -289,35 +452,53 @@ router.post('/orders/:id/payment/submit', requireAuth, handleOptionalImageUpload
         }
 
         const rawUtr = String(req.body?.utr || req.body?.paymentUtr || '').trim();
-        if (rawUtr.length < 6 || rawUtr.length > 60) {
+        if (!/^[a-zA-Z0-9_-]{6,60}$/.test(rawUtr)) {
             return res.status(400).json({
                 success: false,
-                message: 'Please enter a valid UPI UTR / Transaction Reference ID (6–60 characters).'
+                message: 'Please enter a valid UPI UTR / Transaction Reference ID (6–60 alphanumeric characters).'
             });
         }
 
-        let proofUrl = String(req.body?.paymentProofUrl || '').trim();
-        if (req.file && req.file.buffer) {
-            const savedMedia = await saveStoreMedia({
-                buffer: req.file.buffer,
-                mimeType: req.file.mimetype,
-                originalName: req.file.originalname
+        // Prevent UTR replay across multiple orders
+        const duplicateUtrOrder = await findExistingOrderByUtr(rawUtr, order.id);
+        if (duplicateUtrOrder) {
+            return res.status(409).json({
+                success: false,
+                message: 'This UTR / Transaction Reference ID has already been submitted for another order.'
             });
-            proofUrl = `/api/store/media/${savedMedia.id}`;
         }
 
-        if (!proofUrl) {
+        if (!req.file || !req.file.buffer) {
             return res.status(400).json({
                 success: false,
                 message: 'Payment screenshot is required. Please upload your UPI payment screenshot.'
             });
         }
 
+        const realMime = detectImageMimeFromBuffer(req.file.buffer);
+        if (!realMime) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid image file. Only genuine JPG, PNG, WEBP, or GIF screenshots are accepted.'
+            });
+        }
+
+        const savedMedia = await saveStoreMedia({
+            buffer: req.file.buffer,
+            mimeType: realMime,
+            originalName: req.file.originalname,
+            visibility: 'private',
+            ownerUserId: req.authUser.id,
+            ownerEmail: req.authUser.email,
+            orderId: order.id
+        });
+        const proofUrl = `/api/store/media/${savedMedia.id}`;
+
         const updated = await updateStoreOrderById(order.id, {
             status: 'payment_submitted',
             paymentProvider: 'upi_qr',
             paymentUtr: rawUtr,
-            paymentProofUrl: proofUrl || order.paymentProofUrl || '',
+            paymentProofUrl: proofUrl,
             paymentStatus: 'submitted',
             paymentSubmittedAt: new Date(),
             adminNote: ''
@@ -347,11 +528,21 @@ router.post('/admin/upload-image', requireAdmin, (req, res) => {
         if (!req.file || !req.file.buffer) {
             return res.status(400).json({ success: false, message: 'No image file provided.' });
         }
+        const realMime = detectImageMimeFromBuffer(req.file.buffer);
+        if (!realMime) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid image file. Only genuine JPG, PNG, WEBP, or GIF images are allowed.'
+            });
+        }
         try {
             const savedMedia = await saveStoreMedia({
                 buffer: req.file.buffer,
-                mimeType: req.file.mimetype,
-                originalName: req.file.originalname
+                mimeType: realMime,
+                originalName: req.file.originalname,
+                visibility: 'public',
+                ownerUserId: req.authUser.id,
+                ownerEmail: req.authUser.email
             });
             return res.json({
                 success: true,
@@ -413,6 +604,9 @@ router.post('/admin/products', requireAdmin, async (req, res) => {
         if (Number.isNaN(numericPrice) || numericPrice < 0) {
             return res.status(400).json({ success: false, message: 'Valid price is required.' });
         }
+        if (imageUrl && !isSafeImageUrl(imageUrl)) {
+            return res.status(400).json({ success: false, message: 'Cover image URL must use https://, http://, or an uploaded store image.' });
+        }
 
         const product = await createStoreProduct({
             title,
@@ -442,6 +636,9 @@ router.put('/admin/products/:id', requireAdmin, async (req, res) => {
         const existing = await findStoreProductById(req.params.id);
         if (!existing) {
             return res.status(404).json({ success: false, message: 'Service not found.' });
+        }
+        if (req.body?.imageUrl && !isSafeImageUrl(req.body.imageUrl)) {
+            return res.status(400).json({ success: false, message: 'Cover image URL must use https://, http://, or an uploaded store image.' });
         }
         const updated = await updateStoreProductById(req.params.id, req.body || {});
         return res.json({ success: true, message: 'Service updated!', product: updated });
@@ -526,7 +723,6 @@ router.put('/admin/orders/:id/decision', requireAdmin, async (req, res) => {
             });
         }
 
-        // Reject allowed on requested or accepted (before payment)
         if (!['requested', 'accepted'].includes(order.status)) {
             return res.status(400).json({
                 success: false,
@@ -577,7 +773,6 @@ router.put('/admin/orders/:id/payment-verify', requireAdmin, async (req, res) =>
                 adminNote: String(adminNote || '').trim()
             });
 
-            // Decrement tracked stock if product has finite stock
             if (order.productId) {
                 try {
                     const product = await findStoreProductById(order.productId);
@@ -596,7 +791,6 @@ router.put('/admin/orders/:id/payment-verify', requireAdmin, async (req, res) =>
             });
         }
 
-        // Reject payment -> return to 'accepted' so user can re-submit valid UTR
         const updated = await updateStoreOrderById(order.id, {
             status: 'accepted',
             paymentStatus: 'rejected',
@@ -618,6 +812,14 @@ router.put('/admin/orders/:id/payment-verify', requireAdmin, async (req, res) =>
 router.put('/admin/orders/:id/fulfill', requireAdmin, async (req, res) => {
     try {
         const { fulfillmentLink = '', fulfillmentNote = '' } = req.body || {};
+        const cleanLink = String(fulfillmentLink || '').trim();
+        if (cleanLink && !isSafeHttpUrl(cleanLink)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Delivery / Access link must start with https:// or http://'
+            });
+        }
+
         const order = await findStoreOrderById(req.params.id);
         if (!order) {
             return res.status(404).json({ success: false, message: 'Order not found.' });
@@ -631,7 +833,7 @@ router.put('/admin/orders/:id/fulfill', requireAdmin, async (req, res) => {
 
         const updated = await updateStoreOrderById(order.id, {
             status: 'fulfilled',
-            fulfillmentLink: String(fulfillmentLink || '').trim(),
+            fulfillmentLink: cleanLink,
             fulfillmentNote: String(fulfillmentNote || 'Your order has been successfully fulfilled.').trim(),
             fulfilledAt: new Date()
         });

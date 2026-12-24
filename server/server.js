@@ -180,8 +180,24 @@ const thankYouReactLimiter = rateLimit({
     message: { success: false, message: 'Too many reactions. Please try again in a few minutes.' }
 });
 
-// Cryptographically secure 6-digit OTP generator + brute-force lockout tracker (max 5 failed attempts)
+// Cryptographically secure 6-digit OTP generator + constant-time comparison + brute-force lockout tracker (max 5 failed attempts)
 const generateSecureOtp = () => String(crypto.randomInt(100000, 1000000));
+const isOtpEqual = (storedOtp, providedOtp) => {
+    const a = Buffer.from(String(storedOtp || ''), 'utf8');
+    const b = Buffer.from(String(providedOtp || '').trim(), 'utf8');
+    if (a.length === 0 || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+};
+const sanitizeSafeSocialUrl = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    try {
+        const parsed = new URL(val);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? val.slice(0, 500) : '';
+    } catch {
+        return '';
+    }
+};
 const otpFailureCounts = new Map();
 const MAX_OTP_ATTEMPTS = 5;
 
@@ -294,11 +310,16 @@ app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
         const duration = Date.now() - start;
-        const safeUrl = req.url.replace(/([?&](?:token|ft)=)[^&]+/gi, '$1[REDACTED]');
+        const safeUrl = req.url.replace(/([?&](?:token|ft|pt)=)[^&]+/gi, '$1[REDACTED]');
         console.log(`${new Date().toISOString()} - ${req.method} ${safeUrl} [${res.statusCode}] - ${duration}ms`);
         if ((req.method === 'POST' || req.method === 'PUT') && req.body && typeof req.body === 'object') {
             const safeBody = { ...req.body };
-            for (const key of ['password', 'newPassword', 'currentPassword', 'otp', 'token', 'turnstileToken', 'cf-turnstile-response']) {
+            for (const key of [
+                'password', 'newPassword', 'currentPassword', 'otp', 'token',
+                'turnstileToken', 'cf-turnstile-response',
+                'utr', 'paymentUtr', 'paymentProofUrl', 'upiId',
+                'customerNote', 'fulfillmentNote', 'fulfillmentLink', 'phone'
+            ]) {
                 if (safeBody[key] !== undefined) safeBody[key] = '****';
             }
             console.log('Body:', safeBody);
@@ -490,7 +511,7 @@ app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
             return res.status(400).json({ success: false, message: 'Account is already verified. Please sign in.' });
         }
 
-        if (!user.otp || user.otp !== String(otp || '').trim() || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+        if (!user.otp || !isOtpEqual(user.otp, otp) || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             const locked = await recordOtpFailure(user);
             return res.status(400).json({
                 success: false,
@@ -577,26 +598,21 @@ app.post('/api/forgot-password', authRateLimiter, rejectBotHoneypot, verifyTurns
     try {
         const user = await findUserForPasswordReset(cleanInput);
 
-        if (!user) {
-            return res.status(404).json({
-                success: false,
-                message: 'No account found with this email address in our database.'
+        if (user) {
+            const otp = generateSecureOtp();
+            clearOtpFailures(user.email);
+            await updateUserById(user.id, {
+                otp,
+                otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
             });
+
+            await sendPasswordResetOTPEmail(user.email, otp, user.firstName || user.username || 'User');
         }
 
-        const otp = generateSecureOtp();
-        clearOtpFailures(user.email);
-        await updateUserById(user.id, {
-            otp,
-            otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
-        });
-
-        await sendPasswordResetOTPEmail(user.email, otp, user.firstName || user.username || 'User');
-
+        // Uniform response prevents account/email enumeration
         return res.json({
             success: true,
-            email: user.email,
-            message: `A 6-digit password reset OTP has been sent to ${user.email}.`
+            message: 'If an account exists for this email/username, a 6-digit password reset OTP has been sent to the registered email.'
         });
     } catch (error) {
         console.error('Forgot password OTP error:', error);
@@ -618,12 +634,12 @@ app.post('/api/verify-reset-otp', otpVerifyRateLimiter, async (req, res) => {
     }
 
     try {
-        const user = await findUserByEmail(cleanEmail);
+        const user = await findUserForPasswordReset(cleanEmail);
         if (!user) {
-            return res.status(404).json({ success: false, message: 'Account not found.' });
+            return res.status(400).json({ success: false, message: 'Invalid or expired OTP code. Please check your email or request a new OTP.' });
         }
 
-        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+        if (!user.otp || !isOtpEqual(user.otp, cleanOtp) || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             const locked = await recordOtpFailure(user);
             return res.status(400).json({
                 success: false,
@@ -662,12 +678,12 @@ app.post('/api/reset-password', otpVerifyRateLimiter, async (req, res) => {
     }
 
     try {
-        const user = await findUserByEmail(cleanEmail);
+        const user = await findUserForPasswordReset(cleanEmail);
         if (!user) {
-            return res.status(404).json({ success: false, message: 'Account not found.' });
+            return res.status(400).json({ success: false, message: 'Your OTP session has expired or is invalid. Please request a new OTP.' });
         }
 
-        if (!user.otp || user.otp !== cleanOtp || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
+        if (!user.otp || !isOtpEqual(user.otp, cleanOtp) || (user.otpExpiry && new Date(user.otpExpiry).getTime() < Date.now())) {
             const locked = await recordOtpFailure(user);
             return res.status(400).json({
                 success: false,
@@ -814,7 +830,13 @@ app.put('/api/articles/:id', requireAdmin, async (req, res) => {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid article ID' });
         }
-        await updateArticleById(id, req.body);
+        const safeUpdates = {};
+        for (const field of ['title', 'excerpt', 'content', 'author', 'authorEmail', 'category', 'date', 'status']) {
+            if (req.body && req.body[field] !== undefined) {
+                safeUpdates[field] = req.body[field];
+            }
+        }
+        await updateArticleById(id, safeUpdates);
         res.json({ message: 'Article updated' });
     } catch (error) {
         res.status(500).json({ message: 'Error updating article' });
@@ -1089,13 +1111,20 @@ app.put('/api/user/profile', requireAuth, async (req, res) => {
     const { firstName, lastName, phone, designation, bio, socialLinks } = req.body;
 
     try {
+        const rawSocial = (socialLinks && typeof socialLinks === 'object') ? socialLinks : {};
+        const safeSocialLinks = {
+            linkedin: sanitizeSafeSocialUrl(rawSocial.linkedin),
+            github: sanitizeSafeSocialUrl(rawSocial.github),
+            twitter: sanitizeSafeSocialUrl(rawSocial.twitter),
+            website: sanitizeSafeSocialUrl(rawSocial.website)
+        };
         const updatedUser = await updateUserByEmail(email, {
             firstName,
             lastName,
             phone,
             designation,
             bio,
-            socialLinks: socialLinks || {}
+            socialLinks: safeSocialLinks
         });
 
         if (!updatedUser) {
@@ -1262,7 +1291,11 @@ app.put('/api/enquiries/:id', requireAdmin, async (req, res) => {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid enquiry ID' });
         }
-        const updated = await updateEnquiryById(id, req.body);
+        const safeUpdates = {};
+        if (req.body?.status !== undefined && ['new', 'contacted', 'enrolled', 'closed'].includes(req.body.status)) {
+            safeUpdates.status = req.body.status;
+        }
+        const updated = await updateEnquiryById(id, safeUpdates);
         res.json(updated);
     } catch (error) {
         res.status(500).json({ message: 'Error updating enquiry' });

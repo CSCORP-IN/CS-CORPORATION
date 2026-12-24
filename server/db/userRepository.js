@@ -429,6 +429,10 @@ export const updateUserById = async (id, fields) => {
     }
     if (fields.password !== undefined && String(fields.password).trim()) {
         updateOps.$set.password = await hashPasswordIfNeeded(String(fields.password).trim());
+        updateOps.$inc = { ...(updateOps.$inc || {}), tokenVersion: 1 };
+    }
+    if (fields.status === 'suspended' || fields.status === 'inactive' || fields.invalidateTokens === true) {
+        updateOps.$inc = { ...(updateOps.$inc || {}), tokenVersion: 1 };
     }
     if ('otp' in fields) {
         if (fields.otp === undefined || fields.otp === null) unsetOps.otp = 1;

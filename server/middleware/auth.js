@@ -84,6 +84,43 @@ export const verifyFileAccessToken = (token, expectedDocId) => {
     }
 };
 
+/**
+ * Short-lived (3 min), single-image scoped JWT for private ChaudharyStore payment proof previews.
+ */
+export const signStoreProofToken = ({ mediaId, orderId, email, role }) => {
+    return jwt.sign(
+        {
+            purpose: 'store_proof',
+            mediaId: String(mediaId),
+            orderId: String(orderId || ''),
+            email: String(email || '').trim().toLowerCase(),
+            role: role || 'user'
+        },
+        getJwtSecret(),
+        {
+            algorithm: 'HS256',
+            expiresIn: '3m'
+        }
+    );
+};
+
+export const verifyStoreProofToken = (token, expectedMediaId) => {
+    if (!token || typeof token !== 'string') return null;
+    try {
+        const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
+        if (!decoded || decoded.purpose !== 'store_proof') return null;
+        if (!decoded.email || String(decoded.mediaId) !== String(expectedMediaId)) return null;
+        return {
+            mediaId: String(decoded.mediaId),
+            orderId: String(decoded.orderId || ''),
+            email: String(decoded.email).trim().toLowerCase(),
+            role: decoded.role || 'user'
+        };
+    } catch {
+        return null;
+    }
+};
+
 export const extractTokenFromRequest = (req) => {
     const authHeader = req.headers.authorization || req.headers.Authorization;
     if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
@@ -97,7 +134,7 @@ export const verifyTokenString = (token) => {
     if (!token || typeof token !== 'string') return null;
     try {
         const decoded = jwt.verify(token, getJwtSecret(), { algorithms: ['HS256'] });
-        if (!decoded || !decoded.email || decoded.purpose === 'cslocker_file') return null;
+        if (!decoded || !decoded.email || decoded.purpose === 'cslocker_file' || decoded.purpose === 'store_proof') return null;
         return {
             id: String(decoded.sub || ''),
             email: String(decoded.email).trim().toLowerCase(),
