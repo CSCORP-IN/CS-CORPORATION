@@ -2,6 +2,14 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
 const userSchema = new mongoose.Schema({
+    memberId: {
+        type: String,
+        unique: true,
+        sparse: true,
+        uppercase: true,
+        trim: true,
+        index: true
+    },
     firstName: { 
         type: String, 
         trim: true,
@@ -83,6 +91,10 @@ const userSchema = new mongoose.Schema({
     },
     otpExpiry: { 
         type: Date 
+    },
+    otpAttempts: {
+        type: Number,
+        default: 0
     },
     lastLogin: { 
         type: Date,

@@ -17,6 +17,7 @@ const router = express.Router();
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25 MB per file
 const MAX_FILES_PER_UPLOAD = 10;
+const MAX_USER_STORAGE_BYTES = 100 * 1024 * 1024; // 100 MB per regular user (Admins unlimited)
 
 // Allowed extensions & standard MIME mapping
 const ALLOWED_EXTENSIONS = new Set([
@@ -456,6 +457,32 @@ router.post(['/upload', '/documents'], uploadMiddleware, async (req, res) => {
             });
         }
 
+        // Enforce per-user storage quota for non-admin accounts (prevents MongoDB storage exhaustion DoS)
+        const isAdminUser = req.authUser?.role === 'admin';
+        if (!isAdminUser) {
+            const incomingBytes = uploadedFiles.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+            let existingBytes = 0;
+            if (isMongoConnected()) {
+                const agg = await CSLockerDocument.aggregate([
+                    { $match: { user_id: userId } },
+                    { $group: { _id: null, total: { $sum: '$file_size' } } }
+                ]);
+                existingBytes = Number(agg[0]?.total || 0);
+            } else {
+                existingBytes = fallbackDocs
+                    .filter((d) => d.user_id === userId)
+                    .reduce((sum, d) => sum + (Number(d.file_size) || 0), 0);
+            }
+            if (existingBytes + incomingBytes > MAX_USER_STORAGE_BYTES) {
+                const usedMb = (existingBytes / (1024 * 1024)).toFixed(1);
+                const limitMb = Math.round(MAX_USER_STORAGE_BYTES / (1024 * 1024));
+                return res.status(413).json({
+                    success: false,
+                    error: `Storage quota exceeded (${usedMb} MB / ${limitMb} MB used). Please delete unused files or contact support@cscorp.in.`
+                });
+            }
+        }
+
         const body = req.body || {};
         const category = String(body.category || 'General').trim() || 'General';
         const description = String(body.description || '').trim();
@@ -747,7 +774,7 @@ async function streamDocumentFile(req, res, dispositionMode = 'inline') {
         const diskPath = docRecord.disk_path || path.join(FALLBACK_DIR, docRecord.stored_filename || '');
         const resolvedPath = path.resolve(diskPath);
         const resolvedBase = path.resolve(FALLBACK_DIR);
-        if (!resolvedPath.startsWith(resolvedBase) || !fs.existsSync(resolvedPath)) {
+        if (!resolvedPath.startsWith(resolvedBase + path.sep) || !fs.existsSync(resolvedPath)) {
             return res.status(404).json({ success: false, error: 'Stored file not found on server.' });
         }
 
@@ -807,7 +834,7 @@ router.delete('/documents/:id', async (req, res) => {
         if (removed.disk_path) {
             const resolvedPath = path.resolve(removed.disk_path);
             const resolvedBase = path.resolve(FALLBACK_DIR);
-            if (resolvedPath.startsWith(resolvedBase) && fs.existsSync(resolvedPath)) {
+            if (resolvedPath.startsWith(resolvedBase + path.sep) && fs.existsSync(resolvedPath)) {
                 try {
                     fs.unlinkSync(resolvedPath);
                 } catch {}

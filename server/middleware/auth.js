@@ -38,15 +38,16 @@ const getJwtSecret = () => {
 };
 
 export const signAuthToken = (user) => {
+    const role = user.role || 'user';
     const payload = {
         sub: String(user.id || user._id || user.email),
         email: String(user.email || '').trim().toLowerCase(),
-        role: user.role || 'user',
+        role,
         tv: Number(user.tokenVersion) || 1
     };
     return jwt.sign(payload, getJwtSecret(), {
         algorithm: 'HS256',
-        expiresIn: '30d'
+        expiresIn: role === 'admin' ? '7d' : '30d'
     });
 };
 

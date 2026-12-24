@@ -287,6 +287,20 @@ const Profile = () => {
                                         <CheckCircle2 size={12} />
                                         <span>Verified</span>
                                     </span>
+                                    {(profileData?.memberId || user?.memberId) && (
+                                        <span
+                                            className="profile-verified-pill"
+                                            style={{
+                                                background: 'rgba(249, 115, 22, 0.1)',
+                                                color: '#ea580c',
+                                                borderColor: 'rgba(249, 115, 22, 0.3)',
+                                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+                                            }}
+                                            title="Your Unique CS Corporation Member ID"
+                                        >
+                                            <span>ID: {profileData?.memberId || user?.memberId}</span>
+                                        </span>
+                                    )}
                                 </div>
                             </div>
 

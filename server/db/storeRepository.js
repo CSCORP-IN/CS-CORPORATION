@@ -78,6 +78,47 @@ export const findStoreMediaById = async (id) => {
     };
 };
 
+export const deleteStoreMediaById = async (id) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || mongoose.connection.readyState !== 1) return false;
+    if (!mongoose.Types.ObjectId.isValid(cleanId)) return false;
+    const deleted = await StoreMedia.findByIdAndDelete(cleanId);
+    return Boolean(deleted);
+};
+
+/**
+ * Ensures any pre-existing payment proof screenshots referenced in store_orders
+ * are explicitly locked to visibility='private' in MongoDB.
+ */
+export const enforcePrivatePaymentProofs = async () => {
+    try {
+        if (mongoose.connection.readyState !== 1) return;
+        const orders = await listAllStoreOrders();
+        let updatedCount = 0;
+        for (const o of orders) {
+            const match = String(o.paymentProofUrl || '').trim().match(/^\/api\/store\/media\/([a-f0-9]{24})$/i);
+            if (!match) continue;
+            const res = await StoreMedia.updateOne(
+                { _id: match[1], visibility: { $ne: 'private' } },
+                {
+                    $set: {
+                        visibility: 'private',
+                        ownerUserId: String(o.userId || ''),
+                        ownerEmail: String(o.userEmail || '').toLowerCase(),
+                        orderId: String(o.id || '')
+                    }
+                }
+            );
+            if (res.modifiedCount > 0) updatedCount += 1;
+        }
+        if (updatedCount > 0) {
+            console.log(`🔒 Locked ${updatedCount} existing payment proof screenshot(s) to private visibility.`);
+        }
+    } catch (err) {
+        console.error('Error enforcing private payment proofs:', err.message);
+    }
+};
+
 // ==========================================================
 // STORE UPI SETTINGS (Stores UPI ID only — QR generated at runtime)
 // ==========================================================
@@ -421,6 +462,27 @@ export const deleteStoreProductById = async (id) => {
     if (!mongoose.Types.ObjectId.isValid(cleanId)) return false;
     const deleted = await StoreProduct.findByIdAndDelete(cleanId);
     return Boolean(deleted);
+};
+
+export const decrementStoreProductStockAtomic = async (productId, qty = 1) => {
+    const cleanId = String(productId || '').trim();
+    const amount = Math.max(1, Math.floor(Number(qty) || 1));
+    if (!cleanId) return false;
+
+    if (isMySQLConnected()) {
+        const [result] = await getPool().execute(
+            'UPDATE store_products SET stock_qty = GREATEST(0, stock_qty - ?) WHERE id = ? AND stock_qty > 0',
+            [amount, cleanId]
+        );
+        return result.affectedRows > 0;
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(cleanId)) return false;
+    const res = await StoreProduct.updateOne(
+        { _id: cleanId, stockQty: { $gt: 0 } },
+        [{ $set: { stockQty: { $max: [0, { $subtract: ['$stockQty', amount] }] } } }]
+    );
+    return res.modifiedCount > 0;
 };
 
 // ==========================================================

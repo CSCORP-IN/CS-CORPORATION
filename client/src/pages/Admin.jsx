@@ -670,6 +670,15 @@ const Admin = () => {
                                                         {u.role === 'admin' ? <Shield size={11} /> : <UserCheck size={11} />}
                                                         {u.role}
                                                     </span>
+                                                    {u.memberId && (
+                                                        <span
+                                                            className="badge-pill cyan"
+                                                            style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}
+                                                            title="Unique Member ID"
+                                                        >
+                                                            {u.memberId}
+                                                        </span>
+                                                    )}
                                                     {u.isVerified && (
                                                         <span className="badge-pill emerald">
                                                             <CheckCircle2 size={11} /> Verified

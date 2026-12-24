@@ -15,6 +15,7 @@ import { findUserById, findUserByEmail, listAllUsersSafe } from '../db/userRepos
 import {
     saveStoreMedia,
     findStoreMediaById,
+    deleteStoreMediaById,
     getStoreUpiSettings,
     saveStoreUpiSettings,
     listStoreProducts,
@@ -22,6 +23,7 @@ import {
     createStoreProduct,
     updateStoreProductById,
     deleteStoreProductById,
+    decrementStoreProductStockAtomic,
     createStoreOrder,
     findStoreOrderById,
     findExistingOrderByUtr,
@@ -502,6 +504,7 @@ router.post('/orders/:id/payment/submit', requireAuth, storePaymentRateLimiter, 
             orderId: order.id
         });
         const proofUrl = `/api/store/media/${savedMedia.id}`;
+        const previousProofUrl = String(order.paymentProofUrl || '').trim();
 
         const updated = await updateStoreOrderById(order.id, {
             status: 'payment_submitted',
@@ -512,6 +515,12 @@ router.post('/orders/:id/payment/submit', requireAuth, storePaymentRateLimiter, 
             paymentSubmittedAt: new Date(),
             adminNote: ''
         });
+
+        // Clean up previous rejected/superseded proof blob so MongoDB doesn't accumulate orphaned screenshots
+        const prevMatch = previousProofUrl.match(/^\/api\/store\/media\/([a-f0-9]{24})$/i);
+        if (prevMatch && prevMatch[1] !== savedMedia.id) {
+            deleteStoreMediaById(prevMatch[1]).catch(() => {});
+        }
 
         sendStorePaymentSubmittedEmail(updated).catch(() => {});
 
@@ -720,6 +729,17 @@ router.put('/admin/orders/:id/decision', requireAdmin, async (req, res) => {
             if (order.status !== 'requested') {
                 return res.status(400).json({ success: false, message: 'Only requested orders can be accepted.' });
             }
+            if (order.productId) {
+                const product = await findStoreProductById(order.productId);
+                if (product && product.stockQty >= 0 && product.stockQty < (order.quantity || 1)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: product.stockQty === 0
+                            ? 'Cannot accept: this service currently has 0 slots remaining. Increase slots first.'
+                            : `Cannot accept: only ${product.stockQty} slot(s) remaining for requested qty ${order.quantity || 1}.`
+                    });
+                }
+            }
             const updated = await updateStoreOrderById(order.id, {
                 status: 'accepted',
                 adminNote: String(adminNote || '').trim()
@@ -784,11 +804,7 @@ router.put('/admin/orders/:id/payment-verify', requireAdmin, async (req, res) =>
 
             if (order.productId) {
                 try {
-                    const product = await findStoreProductById(order.productId);
-                    if (product && product.stockQty > 0) {
-                        const nextStock = Math.max(0, product.stockQty - (order.quantity || 1));
-                        await updateStoreProductById(product.id, { stockQty: nextStock });
-                    }
+                    await decrementStoreProductStockAtomic(order.productId, order.quantity || 1);
                 } catch {}
             }
 
@@ -879,8 +895,9 @@ router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, a
             return res.status(400).json({ success: false, message: 'Mode must be "test", "selected", or "all".' });
         }
 
-        const cleanSubject = String(subject || '').trim().slice(0, 180);
-        const cleanHeadline = String(headline || '').trim().slice(0, 200);
+        const cleanSubject = String(subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 180);
+        const cleanHeadline = String(headline || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+        const cleanBadge = String(badgeText || 'NEW FEATURE LAUNCH').replace(/[\r\n]+/g, ' ').trim().slice(0, 60);
         const cleanMessage = String(message || '').trim().slice(0, 4000);
         const cleanCtaLabel = String(ctaLabel || 'Explore ChaudharyStore').trim().slice(0, 60);
         const cleanCtaUrl = String(ctaUrl || 'https://cscorp.in/store').trim();
@@ -947,7 +964,7 @@ router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, a
                     toEmail: r.email,
                     recipientName: r.name,
                     subject: mode === 'test' ? `[TEST] ${cleanSubject}` : cleanSubject,
-                    badgeText: String(badgeText || 'NEW FEATURE LAUNCH').trim().slice(0, 60),
+                    badgeText: cleanBadge,
                     headline: cleanHeadline,
                     message: cleanMessage,
                     highlights,

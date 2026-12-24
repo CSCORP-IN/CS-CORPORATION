@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import {
@@ -8,6 +9,33 @@ import {
     toMysqlDateTime,
     parseJsonSafe
 } from './mysql.js';
+
+const MEMBER_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export const generateMemberId = () => {
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+        code += MEMBER_ID_ALPHABET[crypto.randomInt(0, MEMBER_ID_ALPHABET.length)];
+    }
+    return `CS-${code}`;
+};
+
+const allocateUniqueMemberId = async () => {
+    for (let attempt = 0; attempt < 10; attempt++) {
+        const candidate = generateMemberId();
+        if (isMySQLConnected()) {
+            const [rows] = await getPool().execute(
+                'SELECT id FROM users WHERE member_id = ? LIMIT 1',
+                [candidate]
+            );
+            if (!rows.length) return candidate;
+        } else {
+            const existing = await User.findOne({ memberId: candidate }).select('_id').lean();
+            if (!existing) return candidate;
+        }
+    }
+    return `CS-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+};
 
 const DEFAULT_SOCIAL_LINKS = {
     linkedin: '',
@@ -30,7 +58,10 @@ export const verifyPassword = async (user, enteredPassword) => {
     if (!user || !user.password) return false;
     const stored = String(user.password);
     if (!stored.startsWith('$2a$') && !stored.startsWith('$2b$')) {
-        return enteredPassword === stored;
+        const a = Buffer.from(stored, 'utf8');
+        const b = Buffer.from(String(enteredPassword || ''), 'utf8');
+        if (a.length === 0 || a.length !== b.length) return false;
+        return crypto.timingSafeEqual(a, b);
     }
     return await bcrypt.compare(String(enteredPassword || ''), stored);
 };
@@ -47,6 +78,7 @@ const mapMysqlRowToUser = (row) => {
     return {
         _id: row.id,
         id: row.id,
+        memberId: row.member_id || '',
         firstName: row.first_name || '',
         lastName: row.last_name || '',
         fullName,
@@ -65,6 +97,7 @@ const mapMysqlRowToUser = (row) => {
         tokenVersion: Number(row.token_version) || 1,
         otp: row.otp || undefined,
         otpExpiry: row.otp_expiry ? new Date(row.otp_expiry) : undefined,
+        otpAttempts: Number(row.otp_attempts) || 0,
         lastLogin: row.last_login ? new Date(row.last_login) : undefined,
         socialLinks,
         createdAt: row.created_at ? new Date(row.created_at) : undefined,
@@ -80,11 +113,13 @@ const mapMongoDocToUser = (doc) => {
         ...obj,
         _id: idStr,
         id: idStr,
+        memberId: obj.memberId || '',
         fullName: `${obj.firstName || ''} ${obj.lastName || ''}`.trim() || obj.username || obj.email,
         enabledModules: Array.isArray(obj.enabledModules) ? obj.enabledModules : [],
         hasChosenPreferences: Boolean(obj.hasChosenPreferences),
         isVerified: Boolean(obj.isVerified),
         tokenVersion: Number(obj.tokenVersion) || 1,
+        otpAttempts: Number(obj.otpAttempts) || 0,
         socialLinks: {
             ...DEFAULT_SOCIAL_LINKS,
             ...(obj.socialLinks || {})
@@ -98,6 +133,7 @@ export const toSafeUser = (user) => {
     delete copy.password;
     delete copy.otp;
     delete copy.otpExpiry;
+    delete copy.otpAttempts;
     delete copy.tokenVersion;
     return copy;
 };
@@ -139,27 +175,28 @@ export const findUserById = async (id) => {
 
 export const findUserByLoginIdentifier = async (identifier) => {
     const cleanInput = String(identifier || '').trim().toLowerCase();
+    const cleanUpper = cleanInput.toUpperCase();
     if (!cleanInput) return null;
 
+    // Exact match ONLY (email, username, or unique member_id) — prevents email-prefix collisions
     if (isMySQLConnected()) {
-        const likePattern = `${escapeLike(cleanInput)}@%`;
         const [rows] = await getPool().execute(
             `SELECT * FROM users
              WHERE LOWER(email) = ?
                 OR LOWER(username) = ?
-                OR LOWER(email) LIKE ? ESCAPE '\\\\'
+                OR UPPER(member_id) = ?
+             ORDER BY (LOWER(email) = ?) DESC, (LOWER(username) = ?) DESC
              LIMIT 1`,
-            [cleanInput, cleanInput, likePattern]
+            [cleanInput, cleanInput, cleanUpper, cleanInput, cleanInput]
         );
         return mapMysqlRowToUser(rows[0]);
     }
 
-    const escaped = cleanInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const doc = await User.findOne({
         $or: [
             { email: cleanInput },
             { username: cleanInput },
-            { email: { $regex: new RegExp(`^${escaped}@`, 'i') } }
+            { memberId: cleanUpper }
         ]
     });
     return mapMongoDocToUser(doc);
@@ -167,22 +204,22 @@ export const findUserByLoginIdentifier = async (identifier) => {
 
 export const findUserForPasswordReset = async (identifier) => {
     const cleanInput = String(identifier || '').trim().toLowerCase();
+    const cleanUpper = cleanInput.toUpperCase();
     if (!cleanInput) return null;
 
     if (isMySQLConnected()) {
         const [rows] = await getPool().execute(
-            'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
-            [cleanInput, cleanInput]
+            'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? OR UPPER(member_id) = ? LIMIT 1',
+            [cleanInput, cleanInput, cleanUpper]
         );
         return mapMysqlRowToUser(rows[0]);
     }
 
-    const escaped = cleanInput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const doc = await User.findOne({
         $or: [
             { email: cleanInput },
             { username: cleanInput },
-            { email: { $regex: new RegExp(`^${escaped}$`, 'i') } }
+            { memberId: cleanUpper }
         ]
     });
     return mapMongoDocToUser(doc);
@@ -248,6 +285,10 @@ export const createUser = async (data) => {
         throw new Error('Password is required to create a user account.');
     }
 
+    const memberId = data.memberId
+        ? String(data.memberId).trim().toUpperCase()
+        : await allocateUniqueMemberId();
+
     if (isMySQLConnected()) {
         const id = data.id ? String(data.id) : generateId();
         const hashedPassword = await hashPasswordIfNeeded(data.password);
@@ -257,12 +298,13 @@ export const createUser = async (data) => {
 
         await getPool().execute(
             `INSERT INTO users (
-                id, first_name, last_name, email, username, password, phone, avatar,
+                id, member_id, first_name, last_name, email, username, password, phone, avatar,
                 designation, bio, role, status, enabled_modules, has_chosen_preferences,
                 is_verified, otp, otp_expiry, last_login, social_links, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 id,
+                memberId,
                 String(data.firstName || '').trim(),
                 String(data.lastName || '').trim(),
                 cleanEmail,
@@ -290,6 +332,7 @@ export const createUser = async (data) => {
     }
 
     const mongoPayload = {
+        memberId,
         firstName: String(data.firstName || '').trim(),
         lastName: String(data.lastName || '').trim(),
         email: cleanEmail,
@@ -387,6 +430,10 @@ export const updateUserById = async (id, fields) => {
             sets.push('otp_expiry = ?');
             params.push(toMysqlDateTime(fields.otpExpiry));
         }
+        if (fields.otpAttempts !== undefined) {
+            sets.push('otp_attempts = ?');
+            params.push(Math.max(0, Number(fields.otpAttempts) || 0));
+        }
         if (fields.lastLogin !== undefined) {
             sets.push('last_login = ?');
             params.push(toMysqlDateTime(fields.lastLogin));
@@ -442,6 +489,9 @@ export const updateUserById = async (id, fields) => {
         if (fields.otpExpiry === undefined || fields.otpExpiry === null) unsetOps.otpExpiry = 1;
         else updateOps.$set.otpExpiry = fields.otpExpiry;
     }
+    if (fields.otpAttempts !== undefined) {
+        updateOps.$set.otpAttempts = Math.max(0, Number(fields.otpAttempts) || 0);
+    }
     if (Object.keys(unsetOps).length > 0) updateOps.$unset = unsetOps;
 
     const updated = await User.findByIdAndUpdate(cleanId, updateOps, { new: true, runValidators: true });
@@ -468,8 +518,45 @@ export const deleteUserById = async (id) => {
     return Boolean(deleted);
 };
 
+export const ensureAllUsersHaveMemberIds = async () => {
+    try {
+        if (isMySQLConnected()) {
+            const [rows] = await getPool().execute(
+                "SELECT id FROM users WHERE member_id IS NULL OR member_id = ''"
+            );
+            for (const row of rows) {
+                const memberId = await allocateUniqueMemberId();
+                await getPool().execute(
+                    'UPDATE users SET member_id = ? WHERE id = ? AND (member_id IS NULL OR member_id = \'\')',
+                    [memberId, row.id]
+                );
+            }
+            if (rows.length > 0) {
+                console.log(`✅ Assigned unique Member IDs to ${rows.length} existing MySQL user(s).`);
+            }
+            return;
+        }
+
+        if (mongoose.connection.readyState === 1) {
+            const docs = await User.find({
+                $or: [{ memberId: { $exists: false } }, { memberId: null }, { memberId: '' }]
+            }).select('_id');
+            for (const doc of docs) {
+                const memberId = await allocateUniqueMemberId();
+                await User.updateOne({ _id: doc._id }, { $set: { memberId } });
+            }
+            if (docs.length > 0) {
+                console.log(`✅ Assigned unique Member IDs to ${docs.length} existing MongoDB user(s).`);
+            }
+        }
+    } catch (err) {
+        console.error('Error backfilling user memberIds:', err.message);
+    }
+};
+
 export const ensureDefaultAdminAccount = async () => {
     try {
+        await ensureAllUsersHaveMemberIds();
         let targetUser = await findUserByLoginIdentifier('bkankit32');
         if (targetUser) {
             const updates = {};

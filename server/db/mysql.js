@@ -60,6 +60,7 @@ const SCHEMA_STATEMENTS = [
 
     `CREATE TABLE IF NOT EXISTS users (
         id VARCHAR(64) NOT NULL PRIMARY KEY,
+        member_id VARCHAR(32) NULL,
         first_name VARCHAR(150) NOT NULL DEFAULT '',
         last_name VARCHAR(150) NOT NULL DEFAULT '',
         email VARCHAR(191) NOT NULL,
@@ -77,10 +78,12 @@ const SCHEMA_STATEMENTS = [
         token_version INT NOT NULL DEFAULT 1,
         otp VARCHAR(20) NULL,
         otp_expiry DATETIME NULL,
+        otp_attempts INT NOT NULL DEFAULT 0,
         last_login DATETIME NULL,
         social_links TEXT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_users_member_id (member_id),
         UNIQUE KEY uq_users_email (email),
         UNIQUE KEY uq_users_username (username),
         KEY idx_users_role (role),
@@ -378,6 +381,19 @@ export const initMySQL = async () => {
                 const [tvCols] = await conn.query("SHOW COLUMNS FROM users LIKE 'token_version'");
                 if (!Array.isArray(tvCols) || tvCols.length === 0) {
                     await conn.query('ALTER TABLE users ADD COLUMN token_version INT NOT NULL DEFAULT 1 AFTER is_verified');
+                }
+                // Ensure unique member_id column exists on pre-existing users tables
+                const [midCols] = await conn.query("SHOW COLUMNS FROM users LIKE 'member_id'");
+                if (!Array.isArray(midCols) || midCols.length === 0) {
+                    await conn.query('ALTER TABLE users ADD COLUMN member_id VARCHAR(32) NULL AFTER id');
+                    try {
+                        await conn.query('ALTER TABLE users ADD UNIQUE KEY uq_users_member_id (member_id)');
+                    } catch {}
+                }
+                // Ensure otp_attempts column exists on pre-existing users tables (DB-backed OTP lockout)
+                const [oaCols] = await conn.query("SHOW COLUMNS FROM users LIKE 'otp_attempts'");
+                if (!Array.isArray(oaCols) || oaCols.length === 0) {
+                    await conn.query('ALTER TABLE users ADD COLUMN otp_attempts INT NOT NULL DEFAULT 0 AFTER otp_expiry');
                 }
                 // Ensure store_products supports 'subscription' type & billing_cycle on pre-existing tables
                 const [spTypeCols] = await conn.query("SHOW COLUMNS FROM store_products LIKE 'product_type'");

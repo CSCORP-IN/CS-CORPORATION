@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import crypto from 'crypto';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import path from 'path';
 import multer from 'multer';
 import { fileURLToPath } from 'url';
@@ -64,6 +64,7 @@ import {
     listThankYouWishes,
     createThankYouWish
 } from './db/contentRepository.js';
+import { enforcePrivatePaymentProofs } from './db/storeRepository.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,13 +94,28 @@ app.disable('x-powered-by');
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
-// Security HTTP headers (CSP disabled here to avoid breaking inline Vite/CDN scripts; CORP cross-origin for uploaded images)
+// Security HTTP headers with tailored Content-Security-Policy (blocks clickjacking, <object>, untrusted scripts)
 app.use(helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'", 'https://challenges.cloudflare.com'],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdnjs.cloudflare.com'],
+            fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://cdnjs.cloudflare.com'],
+            imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+            connectSrc: ["'self'", 'https://cscorp.in', 'https://*.cscorp.in', 'https://challenges.cloudflare.com'],
+            frameSrc: ["'self'", 'blob:', 'https://challenges.cloudflare.com'],
+            workerSrc: ["'self'", 'blob:'],
+            objectSrc: ["'none'"],
+            baseUri: ["'self'"],
+            formAction: ["'self'"],
+            frameAncestors: ["'none'"]
+        }
+    },
     crossOriginResourcePolicy: { policy: 'cross-origin' }
 }));
 
-// Strict CORS configuration allowing cscorp.in, *.cscorp.in, *.netlify.app, FRONTEND_URL, and local dev
+// Strict CORS configuration allowing cscorp.in, *.cscorp.in, FRONTEND_URL, and local dev (no wildcard third-party hosts)
 const allowedOrigins = process.env.FRONTEND_URL
     ? process.env.FRONTEND_URL.split(',').map(url => url.trim().replace(/\/$/, ''))
     : [];
@@ -112,7 +128,6 @@ const isAllowedOrigin = (origin) => {
         const { hostname, protocol } = new URL(origin);
         if (protocol !== 'https:' && protocol !== 'http:') return false;
         if (hostname === 'cscorp.in' || hostname.endsWith('.cscorp.in')) return true;
-        if (hostname.endsWith('.netlify.app')) return true;
     } catch {
         return false;
     }
@@ -180,6 +195,14 @@ const thankYouReactLimiter = rateLimit({
     message: { success: false, message: 'Too many reactions. Please try again in a few minutes.' }
 });
 
+const uploadRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 15,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { success: false, message: 'Too many file uploads. Please wait a few minutes before uploading more.' }
+});
+
 // Cryptographically secure 6-digit OTP generator + constant-time comparison + brute-force lockout tracker (max 5 failed attempts)
 const generateSecureOtp = () => String(crypto.randomInt(100000, 1000000));
 const isOtpEqual = (storedOtp, providedOtp) => {
@@ -198,23 +221,30 @@ const sanitizeSafeSocialUrl = (raw) => {
         return '';
     }
 };
-const otpFailureCounts = new Map();
+const isValidEmail = (val) => {
+    const clean = String(val || '').trim();
+    return clean.length >= 5 && clean.length <= 191 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+};
+const VALID_USER_ROLES = new Set(['user', 'contributor', 'moderator', 'admin']);
+const VALID_USER_STATUSES = new Set(['active', 'pending', 'suspended', 'inactive']);
 const MAX_OTP_ATTEMPTS = 5;
 
+// DB-backed OTP failure counter (survives Node.js process restarts)
 const recordOtpFailure = async (user) => {
-    const key = String(user.email || '').toLowerCase();
-    const attempts = (otpFailureCounts.get(key) || 0) + 1;
+    const attempts = (Number(user.otpAttempts) || 0) + 1;
     if (attempts >= MAX_OTP_ATTEMPTS) {
-        otpFailureCounts.delete(key);
-        await updateUserById(user.id, { otp: null, otpExpiry: null });
+        await updateUserById(user.id, { otp: null, otpExpiry: null, otpAttempts: 0 });
         return true; // Locked & invalidated
     }
-    otpFailureCounts.set(key, attempts);
+    await updateUserById(user.id, { otpAttempts: attempts });
     return false;
 };
 
-const clearOtpFailures = (email) => {
-    otpFailureCounts.delete(String(email || '').toLowerCase());
+const clearOtpFailures = async (userId) => {
+    if (!userId) return;
+    try {
+        await updateUserById(userId, { otpAttempts: 0 });
+    } catch {}
 };
 
 // Health check endpoint (minimal info publicly; detailed DB/migration telemetry for verified Admins only)
@@ -318,7 +348,8 @@ app.use((req, res, next) => {
                 'password', 'newPassword', 'currentPassword', 'otp', 'token',
                 'turnstileToken', 'cf-turnstile-response',
                 'utr', 'paymentUtr', 'paymentProofUrl', 'upiId',
-                'customerNote', 'fulfillmentNote', 'fulfillmentLink', 'phone'
+                'customerNote', 'fulfillmentNote', 'fulfillmentLink', 'phone',
+                'recipientEmails'
             ]) {
                 if (safeBody[key] !== undefined) safeBody[key] = '****';
             }
@@ -336,6 +367,7 @@ const syncPostDatabaseBoot = async () => {
         }
         if (isMySQLConnected() || mongoose.connection.readyState === 1) {
             await ensureDefaultAdminAccount();
+            await enforcePrivatePaymentProofs();
         }
     } catch (err) {
         console.error('Post-database boot sync error:', err.message);
@@ -394,28 +426,38 @@ if (!existsSync(CV_DIR)) {
     mkdirSync(CV_DIR, { recursive: true });
 }
 
-// Serve ONLY public image & CV subdirectories (never expose internal fallback JSON or private locker folders)
-app.use('/uploads/images', express.static(IMAGES_DIR, { dotfiles: 'ignore' }));
-app.use('/uploads/CV', express.static(CV_DIR, { dotfiles: 'ignore' }));
+// Serve ONLY public image & CV subdirectories with sandbox CSP + nosniff (never expose private folders)
+const setStaticMediaSecurityHeaders = (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+};
+app.use('/uploads/images', express.static(IMAGES_DIR, { dotfiles: 'ignore', setHeaders: setStaticMediaSecurityHeaders }));
+app.use('/uploads/CV', express.static(CV_DIR, { dotfiles: 'ignore', setHeaders: setStaticMediaSecurityHeaders }));
 
-// Configure Multer Storage with strict image-only validation & 5 MB size limit
+// Configure Multer with memory storage + binary magic-byte validation & 5 MB size limit
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, IMAGES_DIR);
-    },
-    filename: (req, file, cb) => {
-        const ext = path.extname(file.originalname || '').toLowerCase();
-        const safeExt = ALLOWED_IMAGE_EXTS.has(ext) ? ext : '.png';
-        const uniqueSuffix = Date.now() + '-' + crypto.randomBytes(6).toString('hex');
-        cb(null, uniqueSuffix + safeExt);
-    }
-});
+const detectValidImageMagic = (buf) => {
+    if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', mime: 'image/jpeg' };
+    if (
+        buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+        buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    ) return { ext: '.png', mime: 'image/png' };
+    if (
+        buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38 &&
+        (buf[4] === 0x37 || buf[4] === 0x39) && buf[5] === 0x61
+    ) return { ext: '.gif', mime: 'image/gif' };
+    if (
+        buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+        buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    ) return { ext: '.webp', mime: 'image/webp' };
+    return null;
+};
 
 const upload = multer({
-    storage,
+    storage: multer.memoryStorage(),
     limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB max
     fileFilter: (req, file, cb) => {
         const ext = path.extname(file.originalname || '').toLowerCase();
@@ -434,8 +476,8 @@ app.post('/api/signup', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddl
     const { firstName, lastName, email, password, phone } = req.body;
     const cleanEmail = (email || '').trim().toLowerCase();
 
-    if (!cleanEmail || !password || String(password).length < 6) {
-        return res.status(400).json({ success: false, message: 'Valid email and password (minimum 6 characters) are required.' });
+    if (!isValidEmail(cleanEmail) || !password || String(password).length < 6) {
+        return res.status(400).json({ success: false, message: 'Valid email address and password (minimum 6 characters) are required.' });
     }
 
     try {
@@ -445,18 +487,16 @@ app.post('/api/signup', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddl
                 return res.status(400).json({ success: false, message: 'An account with this email already exists. Please sign in.' });
             } else {
                 const otp = generateSecureOtp();
-                clearOtpFailures(cleanEmail);
+                // Security: Never silently overwrite password of an existing unverified account
+                // while an active OTP session exists (prevents pre-verification password takeover).
                 const updates = {
                     otp,
-                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000),
+                    otpAttempts: 0
                 };
-                if (firstName) updates.firstName = firstName;
-                if (lastName) updates.lastName = lastName;
-                if (password) updates.password = password;
-                if (phone) updates.phone = phone;
 
                 await updateUserById(existingUser.id, updates);
-                await sendOTPEmail(cleanEmail, otp, firstName || existingUser.firstName);
+                await sendOTPEmail(cleanEmail, otp, existingUser.firstName || firstName);
 
                 return res.status(200).json({
                     success: true,
@@ -469,7 +509,6 @@ app.post('/api/signup', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddl
 
         const otp = generateSecureOtp();
         const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-        clearOtpFailures(cleanEmail);
 
         const newUser = await createUser({
             firstName,
@@ -521,13 +560,12 @@ app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
             });
         }
 
-        clearOtpFailures(user.email);
-
-        // Mark user as verified
+        // Mark user as verified & reset OTP attempts
         await updateUserById(user.id, {
             isVerified: true,
             otp: null,
-            otpExpiry: null
+            otpExpiry: null,
+            otpAttempts: 0
         });
 
         const token = signAuthToken(user);
@@ -538,6 +576,7 @@ app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
             message: 'Email successfully verified! Welcome aboard.',
             user: {
                 id: user.id,
+                memberId: user.memberId || '',
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
@@ -553,7 +592,7 @@ app.post('/api/verify-otp', otpVerifyRateLimiter, async (req, res) => {
 });
 
 // Resend OTP
-app.post('/api/resend-otp', authRateLimiter, async (req, res) => {
+app.post('/api/resend-otp', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     const { email } = req.body;
 
     try {
@@ -567,10 +606,10 @@ app.post('/api/resend-otp', authRateLimiter, async (req, res) => {
         }
 
         const otp = generateSecureOtp();
-        clearOtpFailures(user.email);
         await updateUserById(user.id, {
             otp,
-            otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+            otpExpiry: new Date(Date.now() + 10 * 60 * 1000),
+            otpAttempts: 0
         });
 
         await sendOTPEmail(user.email, otp, user.firstName);
@@ -600,10 +639,10 @@ app.post('/api/forgot-password', authRateLimiter, rejectBotHoneypot, verifyTurns
 
         if (user) {
             const otp = generateSecureOtp();
-            clearOtpFailures(user.email);
             await updateUserById(user.id, {
                 otp,
-                otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+                otpExpiry: new Date(Date.now() + 10 * 60 * 1000),
+                otpAttempts: 0
             });
 
             await sendPasswordResetOTPEmail(user.email, otp, user.firstName || user.username || 'User');
@@ -693,13 +732,12 @@ app.post('/api/reset-password', otpVerifyRateLimiter, async (req, res) => {
             });
         }
 
-        clearOtpFailures(user.email);
-
         await updateUserById(user.id, {
             password: newPassword,
             isVerified: true,
             otp: null,
-            otpExpiry: null
+            otpExpiry: null,
+            otpAttempts: 0
         });
 
         return res.json({
@@ -732,10 +770,10 @@ app.post('/api/login', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddle
             // Check if user account is verified (admin accounts or verified users)
             if (user.role !== 'admin' && user.isVerified === false) {
                 const otp = generateSecureOtp();
-                clearOtpFailures(user.email);
                 await updateUserById(user.id, {
                     otp,
-                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000)
+                    otpExpiry: new Date(Date.now() + 10 * 60 * 1000),
+                    otpAttempts: 0
                 });
                 await sendOTPEmail(user.email, otp, user.firstName);
 
@@ -757,6 +795,7 @@ app.post('/api/login', authRateLimiter, rejectBotHoneypot, verifyTurnstileMiddle
                 token,
                 user: {
                     id: user.id,
+                    memberId: user.memberId || '',
                     firstName: user.firstName || 'Admin',
                     lastName: user.lastName || 'User',
                     email: user.email,
@@ -911,12 +950,13 @@ app.post('/api/users', requireAdmin, async (req, res) => {
         const cleanEmail = (email || '').trim().toLowerCase();
         const cleanUsername = (username || '').trim().toLowerCase();
 
-        if (!cleanEmail) {
-            return res.status(400).json({ message: 'Email address is required' });
+        if (!isValidEmail(cleanEmail)) {
+            return res.status(400).json({ message: 'A valid email address is required' });
         }
         if (!password || String(password).trim().length < 6) {
             return res.status(400).json({ message: 'A password of at least 6 characters is required' });
         }
+        const safeRole = VALID_USER_ROLES.has(role) ? role : 'user';
 
         const existing = await findDuplicateUser({ email: cleanEmail, username: cleanUsername || null });
         if (existing) {
@@ -933,7 +973,7 @@ app.post('/api/users', requireAdmin, async (req, res) => {
             email: cleanEmail,
             username: cleanUsername || undefined,
             phone: (phone || '').trim(),
-            role: role || 'user',
+            role: safeRole,
             status: 'active',
             isVerified: true,
             password: String(password).trim()
@@ -966,15 +1006,19 @@ app.put('/api/users/:id', requireAdmin, async (req, res) => {
         if (reqData.firstName !== undefined) updates.firstName = String(reqData.firstName).trim();
         if (reqData.lastName !== undefined) updates.lastName = String(reqData.lastName).trim();
         if (reqData.phone !== undefined) updates.phone = String(reqData.phone).trim();
-        if (reqData.role !== undefined) updates.role = reqData.role;
-        if (reqData.status !== undefined) updates.status = reqData.status;
+        if (reqData.role !== undefined && VALID_USER_ROLES.has(reqData.role)) {
+            updates.role = reqData.role;
+        }
+        if (reqData.status !== undefined && VALID_USER_STATUSES.has(reqData.status)) {
+            updates.status = reqData.status;
+        }
         if (reqData.designation !== undefined) updates.designation = reqData.designation;
 
         // Email validation & uniqueness check
         if (reqData.email !== undefined) {
             const cleanEmail = String(reqData.email).trim().toLowerCase();
-            if (!cleanEmail) {
-                return res.status(400).json({ message: 'Email address cannot be empty' });
+            if (!isValidEmail(cleanEmail)) {
+                return res.status(400).json({ message: 'A valid email address is required' });
             }
             const duplicateEmail = await findDuplicateUser({ email: cleanEmail, excludeId: id });
             if (duplicateEmail) {
@@ -1017,6 +1061,9 @@ app.delete('/api/users/:id', requireAdmin, async (req, res) => {
     try {
         if (!id || !String(id).trim() || (!isMySQLConnected() && !mongoose.Types.ObjectId.isValid(id))) {
             return res.status(400).json({ message: 'Invalid user ID' });
+        }
+        if (String(id) === String(req.authUser.id)) {
+            return res.status(400).json({ message: 'You cannot delete your own active administrator account.' });
         }
         await deleteUserById(id);
         res.json({ message: 'User deleted successfully' });
@@ -1091,6 +1138,7 @@ app.put('/api/user/preferences', requireAuth, async (req, res) => {
             message: 'Workspace preferences updated successfully!',
             user: {
                 id: updatedUser.id,
+                memberId: updatedUser.memberId || '',
                 firstName: updatedUser.firstName,
                 lastName: updatedUser.lastName,
                 email: updatedUser.email,
@@ -1179,10 +1227,10 @@ app.put('/api/user/change-password', requireAuth, async (req, res) => {
 app.post('/api/contact', publicFormRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     try {
         const { name, email, phone, subject, message } = req.body;
-        if (!name || !email || !message) {
+        if (!name || !isValidEmail(email) || !message) {
             return res.status(400).json({ 
                 success: false, 
-                message: 'Name, email, and message are required.' 
+                message: 'Name, valid email address, and message are required.' 
             });
         }
         if (String(name).length > 150 || String(email).length > 191 || String(subject || '').length > 300 || String(message).length > 5000) {
@@ -1234,8 +1282,8 @@ app.post('/api/contact', publicFormRateLimiter, rejectBotHoneypot, verifyTurnsti
 app.post('/api/enquiries', publicFormRateLimiter, rejectBotHoneypot, verifyTurnstileMiddleware, async (req, res) => {
     try {
         const { name, email, phone, selectedItem, itemType, message } = req.body;
-        if (!name || !email || !selectedItem) {
-            return res.status(400).json({ success: false, message: 'Name, email, and course selection are required.' });
+        if (!name || !isValidEmail(email) || !selectedItem) {
+            return res.status(400).json({ success: false, message: 'Name, valid email address, and course selection are required.' });
         }
         if (String(name).length > 150 || String(email).length > 191 || String(selectedItem).length > 300 || String(message || '').length > 5000) {
             return res.status(400).json({ success: false, message: 'Input exceeds allowed field length.' });
@@ -1315,19 +1363,28 @@ app.delete('/api/enquiries/:id', requireAdmin, async (req, res) => {
     }
 });
 
-// Image Upload Endpoint (Authenticated, image-only, 5 MB max)
-app.post('/api/upload', requireAuth, (req, res) => {
+// Image Upload Endpoint (Authenticated, rate-limited, magic-byte verified, 5 MB max)
+app.post('/api/upload', requireAuth, uploadRateLimiter, (req, res) => {
     upload.single('image')(req, res, (err) => {
         if (err) {
             return res.status(400).json({ success: false, message: err.message || 'Image upload failed' });
         }
-        if (!req.file) {
+        if (!req.file || !req.file.buffer) {
             return res.status(400).json({ success: false, message: 'No file uploaded' });
         }
-        const serverBase = process.env.SERVER_URL
-            ? process.env.SERVER_URL.replace(/\/$/, '')
-            : `${req.protocol}://${req.get('host')}`;
-        const imageUrl = `${serverBase}/uploads/images/${req.file.filename}`;
+        const detected = detectValidImageMagic(req.file.buffer);
+        if (!detected) {
+            return res.status(400).json({ success: false, message: 'Invalid image file. Only genuine JPG, PNG, WEBP, or GIF images are allowed.' });
+        }
+        const uniqueFilename = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${detected.ext}`;
+        const targetPath = path.join(IMAGES_DIR, uniqueFilename);
+        try {
+            writeFileSync(targetPath, req.file.buffer);
+        } catch (writeErr) {
+            console.error('Error writing uploaded image:', writeErr.message);
+            return res.status(500).json({ success: false, message: 'Failed to save uploaded image.' });
+        }
+        const imageUrl = `/uploads/images/${uniqueFilename}`;
         return res.json({ success: true, url: imageUrl });
     });
 });
