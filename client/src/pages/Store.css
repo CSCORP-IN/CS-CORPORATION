@@ -2,8 +2,8 @@
 
 .store-page-wrap {
   position: relative;
-  min-height: calc(100vh - var(--nav-height, 72px));
-  padding: 28px 20px 72px;
+  min-height: 100vh;
+  padding: clamp(98px, 11vh, 116px) 20px 72px;
   overflow-x: hidden;
 }
 
@@ -600,7 +600,7 @@
 
 @media (max-width: 520px) {
   .store-page-wrap {
-    padding: 18px 14px 60px;
+    padding: calc(82px + env(safe-area-inset-top, 0px)) 14px 64px;
   }
   .store-flow-strip {
     grid-template-columns: 1fr;

@@ -4,12 +4,16 @@
   background: var(--bg-surface, #ffffff);
   border: 1px solid var(--border-subtle, #e4e4e7);
   border-radius: 20px;
-  padding: 20px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   box-shadow: var(--shadow-sm);
   transition: var(--transition);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .store-order-card:hover {
@@ -22,25 +26,29 @@
   box-shadow: 0 8px 28px -8px rgba(249, 115, 22, 0.18);
 }
 
-.store-order-top {
+/* Row 1: Order Number + Date + Status Badge */
+.store-order-header-bar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle, #e4e4e7);
 }
 
+/* Row 2: Product Thumbnail + Full-Width Title & Price */
 .store-order-product-info {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 14px;
+  width: 100%;
   min-width: 0;
-  flex: 1;
 }
 
 .store-order-thumb {
-  width: 64px;
-  height: 64px;
+  width: 60px;
+  height: 60px;
   border-radius: 14px;
   object-fit: cover;
   border: 1px solid var(--border-subtle, #e4e4e7);
@@ -62,7 +70,8 @@
 .store-order-meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  flex: 1;
   min-width: 0;
 }
 
@@ -77,22 +86,26 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.78rem;
   font-weight: 700;
-  color: var(--text-muted, #52525b);
+  color: var(--text-main, #09090b);
   background: var(--bg-secondary, #f4f4f8);
-  padding: 2px 8px;
-  border-radius: 6px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
 }
 
 .store-order-date {
   font-size: 0.78rem;
   color: var(--text-subtle, #71717a);
+  white-space: nowrap;
 }
 
 .store-order-title {
-  font-size: 1.06rem;
+  font-size: 1.04rem;
   font-weight: 800;
   color: var(--text-main, #09090b);
   margin: 0;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 .store-order-price-row {
@@ -100,14 +113,24 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   color: var(--text-muted, #52525b);
 }
 
 .store-order-total {
-  font-weight: 800;
-  font-size: 1rem;
+  font-weight: 900;
+  font-size: 1.08rem;
   color: #ea580c;
+}
+
+.store-order-qty-chip {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted, #52525b);
+  background: var(--bg-secondary, #f4f4f8);
+  padding: 2px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
 }
 
 /* Status Pills */
@@ -115,11 +138,12 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.76rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  padding: 5px 12px;
+  padding: 5px 11px;
   border-radius: 9999px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .store-status-pill.requested {
@@ -214,6 +238,10 @@
   font-weight: 600;
   color: var(--text-subtle, #71717a);
   line-height: 1.2;
+}
+
+.step-label-mobile {
+  display: none;
 }
 
 .store-step.done .store-step-label,
@@ -589,9 +617,44 @@
 }
 
 @media (max-width: 600px) {
+  .store-order-card {
+    padding: 16px;
+    border-radius: 18px;
+    gap: 12px;
+  }
+  .store-order-thumb {
+    width: 54px;
+    height: 54px;
+    border-radius: 12px;
+  }
+  .store-order-title {
+    font-size: 0.96rem;
+  }
   .store-stepper {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 10px;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    padding: 10px 8px;
+  }
+  .store-step-dot {
+    width: 24px;
+    height: 24px;
+    font-size: 0.7rem;
+  }
+  .step-label-desktop {
+    display: none;
+  }
+  .step-label-mobile {
+    display: block;
+    font-size: 0.68rem;
+  }
+  .store-order-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .store-pay-now-btn,
+  .store-cancel-btn {
+    width: 100%;
+    justify-content: center;
   }
   .upi-modal-card {
     padding: 18px;

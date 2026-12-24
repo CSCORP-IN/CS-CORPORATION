@@ -15,7 +15,7 @@ const resolveMediaUrl = (url) => {
 const STATUS_META = {
     requested: { label: 'Order Requested', icon: Clock },
     accepted: { label: 'Accepted • Pay via UPI QR', icon: QrCode },
-    payment_submitted: { label: 'Payment Under Verification', icon: ShieldCheck },
+    payment_submitted: { label: 'Payment Verifying', icon: ShieldCheck },
     paid: { label: 'Payment Success', icon: CheckCircle2 },
     fulfilled: { label: 'Order Fulfilled', icon: PackageCheck },
     rejected: { label: 'Rejected', icon: XCircle },
@@ -40,10 +40,10 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
     };
 
     const steps = [
-        { label: 'Order Requested' },
-        { label: 'Admin Accepted' },
-        { label: status === 'payment_submitted' ? 'Verifying UPI' : 'Payment Success' },
-        { label: 'Order Fulfilled' }
+        { label: 'Requested', fullLabel: 'Order Requested' },
+        { label: 'Accepted', fullLabel: 'Admin Accepted' },
+        { label: status === 'payment_submitted' ? 'Verifying' : 'Paid', fullLabel: status === 'payment_submitted' ? 'Verifying UPI' : 'Payment Success' },
+        { label: 'Fulfilled', fullLabel: 'Order Fulfilled' }
     ];
 
     const createdLabel = order.createdAt
@@ -52,44 +52,50 @@ const StoreOrderCard = ({ order, onPayClick, onCancelClick, cancellingId }) => {
 
     return (
         <div className={`store-order-card ${status === 'accepted' ? 'needs-payment' : ''}`}>
-            <div className="store-order-top">
-                <div className="store-order-product-info">
-                    <div className="store-order-thumb">
-                        {order.productImage ? (
-                            <img src={resolveMediaUrl(order.productImage)} alt={order.productTitle} />
-                        ) : (
-                            <ShoppingBag size={24} />
-                        )}
-                    </div>
-                    <div className="store-order-meta">
-                        <div className="store-order-meta-top">
-                            <span className="store-order-number">{order.orderNumber}</span>
-                            <span className="store-order-date">{createdLabel}</span>
-                        </div>
-                        <h3 className="store-order-title">{order.productTitle}</h3>
-                        <div className="store-order-price-row">
-                            <span className="store-order-total">₹{Number(order.totalAmount || 0).toLocaleString('en-IN')}</span>
-                            <span>Qty: {order.quantity || 1} × ₹{Number(order.unitPrice || 0).toLocaleString('en-IN')}</span>
-                        </div>
-                    </div>
+            {/* Row 1: Order ID + Date on left, Status Pill on right (cleanly stacks on tiny screens, never overlaps) */}
+            <div className="store-order-header-bar">
+                <div className="store-order-meta-top">
+                    <span className="store-order-number">{order.orderNumber}</span>
+                    <span className="store-order-date">{createdLabel}</span>
                 </div>
-
                 <span className={`store-status-pill ${status}`}>
                     <StatusIcon size={13} />
                     <span>{meta.label}</span>
                 </span>
             </div>
 
+            {/* Row 2: Product Thumbnail + Full-Width Title & Price */}
+            <div className="store-order-product-info">
+                <div className="store-order-thumb">
+                    {order.productImage ? (
+                        <img src={resolveMediaUrl(order.productImage)} alt={order.productTitle} />
+                    ) : (
+                        <ShoppingBag size={24} />
+                    )}
+                </div>
+                <div className="store-order-meta">
+                    <h3 className="store-order-title">{order.productTitle}</h3>
+                    <div className="store-order-price-row">
+                        <span className="store-order-total">₹{Number(order.totalAmount || 0).toLocaleString('en-IN')}</span>
+                        <span className="store-order-qty-chip">
+                            Qty: {order.quantity || 1} × ₹{Number(order.unitPrice || 0).toLocaleString('en-IN')}
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            {/* Row 3: 4-Step Progress Stepper */}
             {!isTerminalNegative && (
                 <div className="store-stepper">
                     {steps.map((s, idx) => {
                         const state = stepState(idx);
                         return (
-                            <div key={s.label} className={`store-step ${state}`}>
+                            <div key={s.fullLabel} className={`store-step ${state}`}>
                                 <div className="store-step-dot">
                                     {state === 'done' ? '✓' : idx + 1}
                                 </div>
-                                <span className="store-step-label">{s.label}</span>
+                                <span className="store-step-label step-label-desktop">{s.fullLabel}</span>
+                                <span className="store-step-label step-label-mobile">{s.label}</span>
                             </div>
                         );
                     })}

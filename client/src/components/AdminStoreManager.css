@@ -108,20 +108,23 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .adm-order-title-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
+  flex: 1 1 220px;
+  min-width: 0;
 }
 
 .adm-order-title-group h3 {
   margin: 0;
-  font-size: 1.06rem;
+  font-size: 1.04rem;
   font-weight: 800;
+  word-break: break-word;
 }
 
 .adm-order-meta-grid {
