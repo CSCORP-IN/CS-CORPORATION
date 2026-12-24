@@ -200,7 +200,7 @@ const AppDashboard = () => {
                                     <strong className="metric-val text-orange">
                                         {formatCurrency(khataSummary.total_monthly_outflow)}
                                     </strong>
-                                    <small className="metric-sub">EMIs + Fixed + Spends</small>
+                                    <small className="metric-sub">EMIs + Fixed + Spends + SIPs</small>
                                 </div>
                                 <div className="dash-metric-item">
                                     <span className="metric-label">Unpaid Dues</span>

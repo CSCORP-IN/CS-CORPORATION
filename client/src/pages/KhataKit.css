@@ -1027,6 +1027,7 @@
 .kk-proj-seg-emi { background: #f97316; width: 100%; transition: height 0.3s ease; }
 .kk-proj-seg-fixed { background: #10b981; width: 100%; transition: height 0.3s ease; }
 .kk-proj-seg-spend { background: #0284c7; width: 100%; transition: height 0.3s ease; }
+.kk-proj-seg-sip { background: #8b5cf6; width: 100%; transition: height 0.3s ease; }
 
 .kk-proj-month {
     font-size: 0.65rem;

@@ -487,61 +487,6 @@ async function buildMonthPayload(userId, selectedMonth) {
 
     checklist.sort((a, b) => a.due_day - b.due_day || a.title.localeCompare(b.title));
 
-    // Compute 6-month projection (from selectedMonth to +5 months)
-    const projection = [];
-    for (let i = 0; i < 6; i++) {
-        const m = addMonths(selectedMonth, i);
-        let mEmiTotal = 0;
-        let mFixedTotal = 0;
-
-        for (const emi of emisRaw) {
-            if (emi.status !== 'active') continue;
-            const d = monthsDiff(emi.start_month, m) + 1;
-            if (d >= 1 && d <= emi.total_months) {
-                mEmiTotal += Number(emi.monthly_emi);
-            }
-        }
-        for (const fx of fixedRaw) {
-            if (isFixedDueInMonth(fx, m)) {
-                mFixedTotal += Number(fx.amount);
-            }
-        }
-        const mSpends = i === 0
-            ? spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0)
-            : 0;
-
-        projection.push({
-            month: m,
-            emi_total: mEmiTotal,
-            fixed_total: mFixedTotal,
-            spend_total: mSpends,
-            total: mEmiTotal + mFixedTotal + mSpends
-        });
-    }
-
-    const totalEmiOutflow = emis.filter(e => e.is_due_this_month).reduce((s, e) => s + Number(e.paid_amount_this_month), 0);
-    const totalFixedOutflow = fixedExpenses.filter(f => f.is_due_this_month).reduce((s, f) => s + Number(f.paid_amount_this_month), 0);
-    const totalVariableSpends = spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0);
-    const totalMonthlyOutflow = totalEmiOutflow + totalFixedOutflow + totalVariableSpends;
-
-    const totalOneTimeIncome = (incomesRaw || []).reduce((s, inc) => s + (Number(inc.amount) || 0), 0);
-    const baseMonthlyIncome = Number(settings.monthly_income) || 0;
-    const totalIncomeThisMonth = baseMonthlyIncome + totalOneTimeIncome;
-
-    const totalPaidChecklist = checklist.filter(c => c.is_paid).reduce((s, c) => s + c.amount, 0);
-    const totalUnpaidChecklist = checklist.filter(c => !c.is_paid).reduce((s, c) => s + c.amount, 0);
-
-    const enrichedSpends = spendsRaw.map(s => {
-        const card = s.card_id ? cardMap.get(String(s.card_id)) : null;
-        return {
-            ...s,
-            id: String(s.id),
-            card_id: s.card_id ? String(s.card_id) : null,
-            card_name: card ? card.name : (s.payment_method || 'UPI / Cash / Bank'),
-            card_color: card ? card.color : '#0284c7'
-        };
-    });
-
     const enrichedInvestments = (investmentsRaw || []).map(inv => {
         const invested = Number(inv.total_invested) || 0;
         const currVal = inv.current_value !== undefined && Number(inv.current_value) > 0
@@ -566,9 +511,86 @@ async function buildMonthPayload(userId, selectedMonth) {
     const totalPortfolioGainPct = totalPortfolioInvested > 0
         ? Number(((totalPortfolioGain / totalPortfolioInvested) * 100).toFixed(1))
         : 0;
-    const totalMonthlySip = enrichedInvestments
-        .filter(i => i.status === 'active' && i.investment_mode === 'SIP (Monthly)')
-        .reduce((s, i) => s + (Number(i.monthly_sip_amount) || 0), 0);
+    const activeMonthlySips = enrichedInvestments.filter(
+        i => i.status === 'active' && i.investment_mode === 'SIP (Monthly)'
+    );
+    const totalMonthlySip = activeMonthlySips.reduce(
+        (s, i) => s + (Number(i.monthly_sip_amount) || 0),
+        0
+    );
+
+    // Avoid double-counting any SIP that is already linked to a fixed expense due in a given month
+    const getUnlinkedSipTotalForMonth = (dueFixedList) => {
+        const linkedInvIds = new Set(
+            dueFixedList
+                .filter(f => f.investment_id)
+                .map(f => String(f.investment_id))
+        );
+        return activeMonthlySips
+            .filter(inv => !linkedInvIds.has(String(inv.id)))
+            .reduce((s, inv) => s + (Number(inv.monthly_sip_amount) || 0), 0);
+    };
+
+    // Compute 6-month projection (from selectedMonth to +5 months)
+    const projection = [];
+    for (let i = 0; i < 6; i++) {
+        const m = addMonths(selectedMonth, i);
+        let mEmiTotal = 0;
+        let mFixedTotal = 0;
+        const mDueFixed = [];
+
+        for (const emi of emisRaw) {
+            if (emi.status !== 'active') continue;
+            const d = monthsDiff(emi.start_month, m) + 1;
+            if (d >= 1 && d <= emi.total_months) {
+                mEmiTotal += Number(emi.monthly_emi);
+            }
+        }
+        for (const fx of fixedRaw) {
+            if (isFixedDueInMonth(fx, m)) {
+                mFixedTotal += Number(fx.amount);
+                mDueFixed.push(fx);
+            }
+        }
+        const mSpends = i === 0
+            ? spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0)
+            : 0;
+        const mSipTotal = getUnlinkedSipTotalForMonth(mDueFixed);
+
+        projection.push({
+            month: m,
+            emi_total: mEmiTotal,
+            fixed_total: mFixedTotal,
+            spend_total: mSpends,
+            sip_total: mSipTotal,
+            total: mEmiTotal + mFixedTotal + mSpends + mSipTotal
+        });
+    }
+
+    const totalEmiOutflow = emis.filter(e => e.is_due_this_month).reduce((s, e) => s + Number(e.paid_amount_this_month), 0);
+    const dueFixedThisMonth = fixedExpenses.filter(f => f.is_due_this_month);
+    const totalFixedOutflow = dueFixedThisMonth.reduce((s, f) => s + Number(f.paid_amount_this_month), 0);
+    const totalVariableSpends = spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0);
+    const totalSipOutflow = getUnlinkedSipTotalForMonth(dueFixedThisMonth);
+    const totalMonthlyOutflow = totalEmiOutflow + totalFixedOutflow + totalVariableSpends + totalSipOutflow;
+
+    const totalOneTimeIncome = (incomesRaw || []).reduce((s, inc) => s + (Number(inc.amount) || 0), 0);
+    const baseMonthlyIncome = Number(settings.monthly_income) || 0;
+    const totalIncomeThisMonth = baseMonthlyIncome + totalOneTimeIncome;
+
+    const totalPaidChecklist = checklist.filter(c => c.is_paid).reduce((s, c) => s + c.amount, 0);
+    const totalUnpaidChecklist = checklist.filter(c => !c.is_paid).reduce((s, c) => s + c.amount, 0);
+
+    const enrichedSpends = spendsRaw.map(s => {
+        const card = s.card_id ? cardMap.get(String(s.card_id)) : null;
+        return {
+            ...s,
+            id: String(s.id),
+            card_id: s.card_id ? String(s.card_id) : null,
+            card_name: card ? card.name : (s.payment_method || 'UPI / Cash / Bank'),
+            card_color: card ? card.color : '#0284c7'
+        };
+    });
 
     return {
         success: true,
@@ -581,6 +603,7 @@ async function buildMonthPayload(userId, selectedMonth) {
             total_emi_outflow: totalEmiOutflow,
             total_fixed_outflow: totalFixedOutflow,
             total_variable_spends: totalVariableSpends,
+            total_sip_outflow: totalSipOutflow,
             total_one_time_income: totalOneTimeIncome,
             total_income_this_month: totalIncomeThisMonth,
             net_balance: totalIncomeThisMonth - totalMonthlyOutflow,

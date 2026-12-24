@@ -890,6 +890,8 @@ const KhataKit = () => {
     fixedExpenses.filter(x => x.is_due_this_month).forEach(f => addCat(f.category || 'Other Fixed', Number(f.paid_amount_this_month)));
     const spendSum = cardSpends.reduce((s, x) => s + Number(x.amount), 0);
     if (spendSum > 0) addCat('One-off Card Spends', spendSum);
+    const sipOutflowSum = Number(summary.total_sip_outflow) || 0;
+    if (sipOutflowSum > 0) addCat('Monthly SIPs', sipOutflowSum);
     const donutEntries = [...catTotals.entries()].sort((a, b) => b[1] - a[1]);
     const donutTotal = donutEntries.reduce((s, e) => s + e[1], 0);
     const donutColors = ['#f97316', '#10b981', '#0284c7', '#8b5cf6', '#f59e0b', '#ec4899', '#14b8a6'];
@@ -1121,7 +1123,7 @@ const KhataKit = () => {
                             </div>
                             <div className="kk-kpi-value">{formatMoney(summary.total_monthly_outflow)}</div>
                             <div className="kk-kpi-sub">
-                                <span>EMIs + Fixed + Spends</span>
+                                <span>EMIs + Fixed + Spends + SIPs</span>
                                 {income > 0 && (
                                     <span>Left: <strong>{formatMoney(Math.max(0, income - summary.total_monthly_outflow))}</strong></span>
                                 )}
@@ -1326,17 +1328,19 @@ const KhataKit = () => {
                                     const emiH = Math.round((p.emi_total / maxProjVal) * 165);
                                     const fixH = Math.round((p.fixed_total / maxProjVal) * 165);
                                     const spdH = Math.round((p.spend_total / maxProjVal) * 165);
+                                    const sipH = Math.round(((p.sip_total || 0) / maxProjVal) * 165);
                                     return (
                                         <div
                                             key={p.month}
                                             className="kk-proj-col"
-                                            title={`EMIs: ${formatMoney(p.emi_total)} | Fixed: ${formatMoney(p.fixed_total)} | Spends: ${formatMoney(p.spend_total)}`}
+                                            title={`EMIs: ${formatMoney(p.emi_total)} | Fixed: ${formatMoney(p.fixed_total)} | Spends: ${formatMoney(p.spend_total)} | SIPs: ${formatMoney(p.sip_total || 0)}`}
                                         >
                                             <div className="kk-proj-val">{formatMoney(p.total)}</div>
                                             <div className="kk-proj-bar-wrap">
                                                 <div className="kk-proj-seg-emi" style={{ height: `${emiH}px` }}></div>
                                                 <div className="kk-proj-seg-fixed" style={{ height: `${fixH}px` }}></div>
                                                 <div className="kk-proj-seg-spend" style={{ height: `${spdH}px` }}></div>
+                                                <div className="kk-proj-seg-sip" style={{ height: `${sipH}px` }}></div>
                                             </div>
                                             <div className="kk-proj-month">{formatMonthDisplay(p.month, true)}</div>
                                         </div>
@@ -1347,6 +1351,7 @@ const KhataKit = () => {
                                 <span><i className="kk-dot" style={{ background: '#f97316' }}></i> EMIs</span>
                                 <span><i className="kk-dot" style={{ background: '#10b981' }}></i> Fixed Expenses</span>
                                 <span><i className="kk-dot" style={{ background: '#0284c7' }}></i> Card Spends</span>
+                                <span><i className="kk-dot" style={{ background: '#8b5cf6' }}></i> Monthly SIPs</span>
                             </div>
                         </div>
 
