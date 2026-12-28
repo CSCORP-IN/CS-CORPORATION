@@ -40,6 +40,12 @@ import {
     sendStoreOrderFulfilledEmail,
     sendStoreAnnouncementEmail
 } from '../utils/emailService.js';
+import {
+    listAnnouncementTemplates,
+    createAnnouncementTemplate,
+    updateAnnouncementTemplate,
+    deleteAnnouncementTemplate
+} from '../db/announcementTemplateRepository.js';
 
 const router = express.Router();
 
@@ -873,6 +879,66 @@ router.put('/admin/orders/:id/fulfill', requireAdmin, async (req, res) => {
     } catch (err) {
         console.error('Error fulfilling order:', err.message);
         return res.status(500).json({ success: false, message: 'Failed to fulfill order.' });
+    }
+});
+
+// ==========================================================
+// ADMIN ANNOUNCEMENT TEMPLATES CRUD (MySQL / MongoDB)
+// ==========================================================
+router.get('/admin/announcement-templates', requireAdmin, async (req, res) => {
+    try {
+        const templates = await listAnnouncementTemplates();
+        return res.json({ success: true, templates });
+    } catch (err) {
+        console.error('Error listing announcement templates:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to load announcement templates.' });
+    }
+});
+
+router.post('/admin/announcement-templates', requireAdmin, async (req, res) => {
+    try {
+        const body = req.body || {};
+        if (body.ctaUrl && !isSafeHttpUrl(body.ctaUrl)) {
+            return res.status(400).json({ success: false, message: 'Button URL must start with https:// or http://' });
+        }
+        const template = await createAnnouncementTemplate(body, req.authUser.email);
+        return res.status(201).json({ success: true, template, message: `Template "${template.name}" saved to database!` });
+    } catch (err) {
+        console.error('Error creating announcement template:', err.message);
+        return res.status(err.statusCode || 500).json({
+            success: false,
+            message: err.statusCode ? err.message : 'Failed to create announcement template.'
+        });
+    }
+});
+
+router.put('/admin/announcement-templates/:id', requireAdmin, async (req, res) => {
+    try {
+        const body = req.body || {};
+        if (body.ctaUrl && !isSafeHttpUrl(body.ctaUrl)) {
+            return res.status(400).json({ success: false, message: 'Button URL must start with https:// or http://' });
+        }
+        const template = await updateAnnouncementTemplate(req.params.id, body);
+        return res.json({ success: true, template, message: `Template "${template.name}" updated in database!` });
+    } catch (err) {
+        console.error('Error updating announcement template:', err.message);
+        return res.status(err.statusCode || 500).json({
+            success: false,
+            message: err.statusCode ? err.message : 'Failed to update announcement template.'
+        });
+    }
+});
+
+router.delete('/admin/announcement-templates/:id', requireAdmin, async (req, res) => {
+    try {
+        const deleted = await deleteAnnouncementTemplate(req.params.id);
+        if (!deleted) {
+            return res.status(404).json({ success: false, message: 'Announcement template not found.' });
+        }
+        return res.json({ success: true, message: 'Announcement template deleted from database.' });
+    } catch (err) {
+        console.error('Error deleting announcement template:', err.message);
+        return res.status(500).json({ success: false, message: 'Failed to delete announcement template.' });
     }
 });
 

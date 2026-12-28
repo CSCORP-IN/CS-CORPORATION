@@ -354,6 +354,27 @@ const SCHEMA_STATEMENTS = [
         KEY idx_cv_resumes_user_id (user_id),
         KEY idx_cv_resumes_user_email (user_email),
         KEY idx_cv_resumes_updated (updated_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS announcement_templates (
+        id VARCHAR(80) NOT NULL PRIMARY KEY,
+        name VARCHAR(150) NOT NULL,
+        category VARCHAR(80) NOT NULL DEFAULT 'General',
+        email_theme VARCHAR(40) NOT NULL DEFAULT 'launch-orange',
+        subject VARCHAR(200) NOT NULL,
+        badge_text VARCHAR(80) NOT NULL DEFAULT 'NEW FEATURE LAUNCH',
+        headline VARCHAR(220) NOT NULL,
+        message LONGTEXT NOT NULL,
+        highlights_title VARCHAR(120) NOT NULL DEFAULT 'What is New on CS Corporation',
+        highlights_text LONGTEXT NULL,
+        cta_label VARCHAR(80) NOT NULL DEFAULT 'Explore Now',
+        cta_url VARCHAR(500) NOT NULL DEFAULT 'https://cscorp.in',
+        is_system TINYINT(1) NOT NULL DEFAULT 0,
+        created_by VARCHAR(191) NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_ann_tpl_category (category),
+        KEY idx_ann_tpl_updated (updated_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 

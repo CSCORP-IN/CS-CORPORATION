@@ -82,12 +82,12 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [sampleQrDataUrl, setSampleQrDataUrl] = useState('');
     const [savingUpi, setSavingUpi] = useState(false);
 
-    // Ready-to-Send Announcement Email Templates (2 CV Builder formats + ChaudharyStore preset)
-    const ANNOUNCEMENT_TEMPLATES = [
+    // Fallback starter templates (auto-replaced by live DB templates when modal opens)
+    const FALLBACK_ANNOUNCEMENT_TEMPLATES = [
         {
-            id: 'cv-launch-warm',
-            name: 'CV Builder — Launch Spotlight',
-            tag: 'Template 1 • Warm Branded',
+            id: 'tpl-cvbuilder-launch',
+            name: 'ChaudharyCVBuilder — Launch Spotlight',
+            category: 'CV Builder',
             emailTheme: 'launch-orange',
             subject: '🎉 Introducing ChaudharyCVBuilder — 20 Pro Resume Templates Now Live on cscorp.in!',
             badgeText: 'NEW LAUNCH • FREE FOR MEMBERS',
@@ -96,12 +96,13 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
             highlightsTitle: 'What You Get Inside ChaudharyCVBuilder',
             highlightsText: '20 Built-In Pro Templates: Harvard Classic, Jake’s LaTeX, Executive Slate, Swiss Grid, Tokyo Modern & more\nLive Split-Screen Studio & Mobile-First Editor — edit from phone or laptop seamlessly\nReal-Time ATS Readiness Score & Actionable Recruiter Audit\nAutomatic CSCORP Cloud Sync + Instant Watermark-Free Vector A4 PDF Export',
             ctaLabel: 'Launch ChaudharyCVBuilder',
-            ctaUrl: 'https://cscorp.in/cv-builder'
+            ctaUrl: 'https://cscorp.in/cv-builder',
+            isSystem: true
         },
         {
-            id: 'cv-ats-dark',
-            name: 'CV Builder — ATS Career Upgrade',
-            tag: 'Template 2 • Dark Executive',
+            id: 'tpl-cvbuilder-ats',
+            name: 'ChaudharyCVBuilder — ATS Career Upgrade',
+            category: 'CV Builder',
             emailTheme: 'dark-executive',
             subject: '🚀 Upgrade Your Resume Today — 20 ATS-Ready CV Templates + Cloud Sync Live!',
             badgeText: 'CAREER STUDIO • ATS-OPTIMIZED',
@@ -110,21 +111,8 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
             highlightsTitle: '4 Reasons Your Next Resume Belongs on ChaudharyCVBuilder',
             highlightsText: 'Up to 100% ATS-Safe Single-Column Layouts (Harvard Classic, Jake’s LaTeX, Wall Street Finance, ATS Clean Pro)\n1-Click Template Switching & Custom Accent Palettes — zero reformatting hassle\nBuilt-In ATS Checker highlights missing metrics, keywords, and structure gaps instantly\nAuto-Saved to Your CSCORP Cloud Account — edit anytime on mobile or desktop & export clean A4 PDF',
             ctaLabel: 'Create My Professional CV',
-            ctaUrl: 'https://cscorp.in/cv-builder'
-        },
-        {
-            id: 'store-launch',
-            name: 'ChaudharyStore Launch',
-            tag: 'Store Preset • Warm Branded',
-            emailTheme: 'launch-orange',
-            subject: '🚀 Introducing ChaudharyStore — Digital Services & Subscriptions Now Live!',
-            badgeText: 'NEW FEATURE LAUNCH',
-            headline: 'ChaudharyStore Is Now Live on cscorp.in!',
-            message: 'We are excited to launch ChaudharyStore — your new destination for curated digital services, subscriptions, and technical packages right inside your Chaudhary & Sons account.\n\nBrowse available services, submit an order request in seconds, pay effortlessly via UPI QR once approved, and track every step from your Profile.',
-            highlightsTitle: "What's New on ChaudharyStore",
-            highlightsText: 'Explore curated Digital Services & flexible Subscriptions (/month, /hour, /year)\nSimple 4-step workflow: Request Order → Admin Approval → UPI QR Payment → Fulfillment\nTrack live order progress, receipts, and delivery links directly in My Orders',
-            ctaLabel: 'Explore ChaudharyStore',
-            ctaUrl: 'https://cscorp.in/store'
+            ctaUrl: 'https://cscorp.in/cv-builder',
+            isSystem: true
         }
     ];
 
@@ -137,34 +125,192 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [loadingBroadcastUsers, setLoadingBroadcastUsers] = useState(false);
     const [selectedRecipientEmails, setSelectedRecipientEmails] = useState([]);
     const [recipientSearch, setRecipientSearch] = useState('');
-    const [selectedAnnouncementTpl, setSelectedAnnouncementTpl] = useState('cv-launch-warm');
+
+    // DB-Backed Announcement Templates State
+    const [dbAnnouncementTemplates, setDbAnnouncementTemplates] = useState(FALLBACK_ANNOUNCEMENT_TEMPLATES);
+    const [loadingAnnouncementTemplates, setLoadingAnnouncementTemplates] = useState(false);
+    const [selectedAnnouncementTpl, setSelectedAnnouncementTpl] = useState('tpl-cvbuilder-launch');
+    const [showSaveTemplateBar, setShowSaveTemplateBar] = useState(false);
+    const [newTemplateName, setNewTemplateName] = useState('');
+    const [newTemplateCategory, setNewTemplateCategory] = useState('CV Builder');
+    const [savingTemplate, setSavingTemplate] = useState(false);
+
     const [broadcastForm, setBroadcastForm] = useState(() => ({
-        emailTheme: ANNOUNCEMENT_TEMPLATES[0].emailTheme,
-        subject: ANNOUNCEMENT_TEMPLATES[0].subject,
-        badgeText: ANNOUNCEMENT_TEMPLATES[0].badgeText,
-        headline: ANNOUNCEMENT_TEMPLATES[0].headline,
-        message: ANNOUNCEMENT_TEMPLATES[0].message,
-        highlightsTitle: ANNOUNCEMENT_TEMPLATES[0].highlightsTitle,
-        highlightsText: ANNOUNCEMENT_TEMPLATES[0].highlightsText,
-        ctaLabel: ANNOUNCEMENT_TEMPLATES[0].ctaLabel,
-        ctaUrl: ANNOUNCEMENT_TEMPLATES[0].ctaUrl
+        emailTheme: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].emailTheme,
+        subject: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].subject,
+        badgeText: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].badgeText,
+        headline: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].headline,
+        message: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].message,
+        highlightsTitle: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].highlightsTitle,
+        highlightsText: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].highlightsText,
+        ctaLabel: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].ctaLabel,
+        ctaUrl: FALLBACK_ANNOUNCEMENT_TEMPLATES[0].ctaUrl
     }));
 
     const applyAnnouncementTemplate = (tpl) => {
+        if (!tpl) return;
         setSelectedAnnouncementTpl(tpl.id);
         setConfirmBroadcastSend(false);
         setBroadcastFeedback({ type: '', message: '' });
         setBroadcastForm({
-            emailTheme: tpl.emailTheme,
-            subject: tpl.subject,
-            badgeText: tpl.badgeText,
-            headline: tpl.headline,
-            message: tpl.message,
-            highlightsTitle: tpl.highlightsTitle,
-            highlightsText: tpl.highlightsText,
-            ctaLabel: tpl.ctaLabel,
-            ctaUrl: tpl.ctaUrl
+            emailTheme: tpl.emailTheme || 'launch-orange',
+            subject: tpl.subject || '',
+            badgeText: tpl.badgeText || 'NEW FEATURE LAUNCH',
+            headline: tpl.headline || '',
+            message: tpl.message || '',
+            highlightsTitle: tpl.highlightsTitle || "What's New on CS Corporation",
+            highlightsText: tpl.highlightsText || '',
+            ctaLabel: tpl.ctaLabel || 'Explore Now',
+            ctaUrl: tpl.ctaUrl || 'https://cscorp.in'
         });
+    };
+
+    const handleAnnouncementDropdownChange = (tplId) => {
+        if (tplId === '__new_blank__') {
+            setSelectedAnnouncementTpl('');
+            setShowSaveTemplateBar(true);
+            setNewTemplateName('');
+            setNewTemplateCategory('General');
+            setBroadcastForm({
+                emailTheme: 'launch-orange',
+                subject: '',
+                badgeText: 'NEW UPDATE',
+                headline: '',
+                message: '',
+                highlightsTitle: "What's New on CS Corporation",
+                highlightsText: '',
+                ctaLabel: 'Explore Now',
+                ctaUrl: 'https://cscorp.in'
+            });
+            setBroadcastFeedback({ type: 'success', message: 'Cleared fields! Fill your announcement details and click "Save to DB" to store it as a reusable template.' });
+            return;
+        }
+        const found = dbAnnouncementTemplates.find((t) => t.id === tplId);
+        if (found) {
+            applyAnnouncementTemplate(found);
+        }
+    };
+
+    const fetchAnnouncementTemplates = async () => {
+        setLoadingAnnouncementTemplates(true);
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/admin/announcement-templates`, {
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            if (res.ok && data.success && Array.isArray(data.templates) && data.templates.length > 0) {
+                setDbAnnouncementTemplates(data.templates);
+                const current = data.templates.find((t) => t.id === selectedAnnouncementTpl) || data.templates[0];
+                if (current) {
+                    applyAnnouncementTemplate(current);
+                }
+            }
+        } catch (err) {
+            console.error('Failed to load DB announcement templates:', err);
+        } finally {
+            setLoadingAnnouncementTemplates(false);
+        }
+    };
+
+    const handleSaveNewAnnouncementTemplate = async () => {
+        const cleanName = newTemplateName.trim();
+        if (!cleanName) {
+            setBroadcastFeedback({ type: 'error', message: 'Please enter a Template Name first.' });
+            return;
+        }
+        if (!broadcastForm.subject.trim() || !broadcastForm.headline.trim() || !broadcastForm.message.trim()) {
+            setBroadcastFeedback({ type: 'error', message: 'Subject, Headline, and Message Body are required to save a template.' });
+            return;
+        }
+        setSavingTemplate(true);
+        setBroadcastFeedback({ type: '', message: '' });
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/admin/announcement-templates`, {
+                method: 'POST',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                    name: cleanName,
+                    category: newTemplateCategory.trim() || 'Custom',
+                    ...broadcastForm
+                })
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.template) {
+                setDbAnnouncementTemplates((prev) => [data.template, ...prev]);
+                setSelectedAnnouncementTpl(data.template.id);
+                setShowSaveTemplateBar(false);
+                setNewTemplateName('');
+                setBroadcastFeedback({ type: 'success', message: data.message || `Template "${data.template.name}" saved to DB!` });
+            } else {
+                setBroadcastFeedback({ type: 'error', message: data.message || 'Failed to save template.' });
+            }
+        } catch {
+            setBroadcastFeedback({ type: 'error', message: 'Network error while saving template.' });
+        } finally {
+            setSavingTemplate(false);
+        }
+    };
+
+    const handleUpdateCurrentAnnouncementTemplate = async () => {
+        const activeTpl = dbAnnouncementTemplates.find((t) => t.id === selectedAnnouncementTpl);
+        if (!activeTpl) return;
+        setSavingTemplate(true);
+        setBroadcastFeedback({ type: '', message: '' });
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/admin/announcement-templates/${encodeURIComponent(activeTpl.id)}`, {
+                method: 'PUT',
+                headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({
+                    name: activeTpl.name,
+                    category: activeTpl.category,
+                    ...broadcastForm
+                })
+            });
+            const data = await res.json();
+            if (res.ok && data.success && data.template) {
+                setDbAnnouncementTemplates((prev) =>
+                    prev.map((t) => (t.id === data.template.id ? data.template : t))
+                );
+                setBroadcastFeedback({ type: 'success', message: data.message || `Updated "${data.template.name}" in DB!` });
+            } else {
+                setBroadcastFeedback({ type: 'error', message: data.message || 'Failed to update template.' });
+            }
+        } catch {
+            setBroadcastFeedback({ type: 'error', message: 'Network error while updating template.' });
+        } finally {
+            setSavingTemplate(false);
+        }
+    };
+
+    const handleDeleteCurrentAnnouncementTemplate = async () => {
+        const activeTpl = dbAnnouncementTemplates.find((t) => t.id === selectedAnnouncementTpl);
+        if (!activeTpl) return;
+        if (!window.confirm(`Delete announcement template "${activeTpl.name}" from database?`)) return;
+        setSavingTemplate(true);
+        setBroadcastFeedback({ type: '', message: '' });
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/store/admin/announcement-templates/${encodeURIComponent(activeTpl.id)}`, {
+                method: 'DELETE',
+                headers: getAuthHeaders()
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                const remaining = dbAnnouncementTemplates.filter((t) => t.id !== activeTpl.id);
+                setDbAnnouncementTemplates(remaining);
+                if (remaining.length > 0) {
+                    applyAnnouncementTemplate(remaining[0]);
+                } else {
+                    setSelectedAnnouncementTpl('');
+                }
+                setBroadcastFeedback({ type: 'success', message: `Deleted "${activeTpl.name}" from DB.` });
+            } else {
+                setBroadcastFeedback({ type: 'error', message: data.message || 'Failed to delete template.' });
+            }
+        } catch {
+            setBroadcastFeedback({ type: 'error', message: 'Network error while deleting template.' });
+        } finally {
+            setSavingTemplate(false);
+        }
     };
 
     useEffect(() => {
@@ -547,9 +693,11 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const openBroadcastModal = async () => {
         setShowBroadcastModal(true);
         setConfirmBroadcastSend(false);
+        setShowSaveTemplateBar(false);
         setBroadcastFeedback({ type: '', message: '' });
         setRecipientSearch('');
         setLoadingBroadcastUsers(true);
+        fetchAnnouncementTemplates();
         try {
             const res = await fetch(`${API_BASE_URL}/api/users`, {
                 headers: getAuthHeaders()
@@ -1085,39 +1233,127 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             Pick a ready-made announcement template below or customize every field. Send a <strong>Test Email</strong> to yourself first to preview the HTML design.
                         </p>
 
-                        {/* Announcement Template Selector (2 CV Builder Templates + Store Preset) */}
-                        <div style={{ marginBottom: 14 }}>
-                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#52525b', marginBottom: 8 }}>
-                                Choose Announcement Template
-                            </label>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
-                                {ANNOUNCEMENT_TEMPLATES.map((tpl) => {
-                                    const active = selectedAnnouncementTpl === tpl.id;
-                                    return (
-                                        <button
-                                            key={tpl.id}
-                                            type="button"
-                                            onClick={() => applyAnnouncementTemplate(tpl)}
-                                            style={{
-                                                textAlign: 'left',
-                                                padding: '10px 12px',
-                                                borderRadius: 12,
-                                                border: active ? '2px solid #ea580c' : '1px solid #e4e4e7',
-                                                background: active ? '#fff7ed' : '#ffffff',
-                                                cursor: 'pointer',
-                                                transition: 'all 0.2s ease'
-                                            }}
-                                        >
-                                            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#09090b', lineHeight: 1.25 }}>
-                                                {tpl.name}
-                                            </div>
-                                            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: active ? '#ea580c' : '#71717a', marginTop: 3 }}>
-                                                {tpl.tag}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
+                        {/* DB-Backed Announcement Template Dropdown + Create / Update / Delete Controls */}
+                        <div style={{ marginBottom: 14, padding: '12px 14px', borderRadius: 14, background: '#fafafa', border: '1px solid #e4e4e7' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                                <label style={{ fontSize: '0.76rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#27272a', margin: 0 }}>
+                                    Announcement Template ({dbAnnouncementTemplates.length} Saved in DB)
+                                </label>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                    <button
+                                        type="button"
+                                        className="adm-mini-link-btn"
+                                        onClick={() => {
+                                            setShowSaveTemplateBar((v) => !v);
+                                            if (!showSaveTemplateBar) {
+                                                setNewTemplateName('');
+                                            }
+                                        }}
+                                        style={{ color: '#ea580c', fontWeight: 800 }}
+                                    >
+                                        {showSaveTemplateBar ? 'Close New Form' : '+ Save as New Template'}
+                                    </button>
+                                    {selectedAnnouncementTpl && (
+                                        <>
+                                            <button
+                                                type="button"
+                                                className="adm-mini-link-btn"
+                                                disabled={savingTemplate}
+                                                onClick={handleUpdateCurrentAnnouncementTemplate}
+                                            >
+                                                Update Saved
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="adm-mini-link-btn"
+                                                disabled={savingTemplate}
+                                                onClick={handleDeleteCurrentAnnouncementTemplate}
+                                                style={{ color: '#dc2626' }}
+                                            >
+                                                Delete
+                                            </button>
+                                        </>
+                                    )}
+                                </div>
                             </div>
+
+                            <select
+                                value={selectedAnnouncementTpl}
+                                onChange={(e) => handleAnnouncementDropdownChange(e.target.value)}
+                                disabled={loadingAnnouncementTemplates}
+                                style={{
+                                    width: '100%',
+                                    padding: '10px 12px',
+                                    borderRadius: 10,
+                                    border: '1px solid #d4d4d8',
+                                    background: '#ffffff',
+                                    fontSize: '0.86rem',
+                                    fontWeight: 700,
+                                    color: '#09090b',
+                                    cursor: 'pointer'
+                                }}
+                            >
+                                <option value="__new_blank__">＋ Create Blank New Announcement...</option>
+                                {dbAnnouncementTemplates.some((t) => !t.isSystem) && (
+                                    <optgroup label="⭐ Custom Saved Templates (DB)">
+                                        {dbAnnouncementTemplates
+                                            .filter((t) => !t.isSystem)
+                                            .map((tpl) => (
+                                                <option key={tpl.id} value={tpl.id}>
+                                                    [{tpl.category}] {tpl.name}
+                                                </option>
+                                            ))}
+                                    </optgroup>
+                                )}
+                                <optgroup label="🚀 CSCORP Platform Announcement Templates">
+                                    {dbAnnouncementTemplates
+                                        .filter((t) => t.isSystem)
+                                        .map((tpl) => (
+                                            <option key={tpl.id} value={tpl.id}>
+                                                [{tpl.category}] {tpl.name}
+                                            </option>
+                                        ))}
+                                </optgroup>
+                            </select>
+
+                            {/* Inline Save New Template to DB Bar */}
+                            {showSaveTemplateBar && (
+                                <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #d4d4d8', display: 'grid', gridTemplateColumns: '1.3fr 0.9fr auto', gap: 8, alignItems: 'end' }}>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 800, color: '#52525b', marginBottom: 4 }}>
+                                            New Template Name *
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={newTemplateName}
+                                            onChange={(e) => setNewTemplateName(e.target.value)}
+                                            placeholder="e.g., Diwali Offer / New Feature"
+                                            style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #d4d4d8', fontSize: '0.82rem' }}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.7rem', fontWeight: 800, color: '#52525b', marginBottom: 4 }}>
+                                            Platform / Category
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={newTemplateCategory}
+                                            onChange={(e) => setNewTemplateCategory(e.target.value)}
+                                            placeholder="CV Builder, Store, Offer..."
+                                            style={{ width: '100%', padding: '8px 10px', borderRadius: 8, border: '1px solid #d4d4d8', fontSize: '0.82rem' }}
+                                        />
+                                    </div>
+                                    <button
+                                        type="button"
+                                        disabled={savingTemplate}
+                                        onClick={handleSaveNewAnnouncementTemplate}
+                                        className="btn-primary"
+                                        style={{ padding: '8px 14px', fontSize: '0.78rem', borderRadius: 10 }}
+                                    >
+                                        {savingTemplate ? 'Saving...' : 'Save to DB'}
+                                    </button>
+                                </div>
+                            )}
                         </div>
 
                         <div className="modal-form-grid" style={{ marginBottom: 14 }}>
