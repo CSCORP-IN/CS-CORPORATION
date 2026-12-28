@@ -887,8 +887,10 @@ router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, a
             headline = '',
             message = '',
             highlights = [],
-            ctaLabel = 'Explore ChaudharyStore',
-            ctaUrl = 'https://cscorp.in/store'
+            highlightsTitle = "What's New on CS Corporation",
+            emailTheme = 'launch-orange',
+            ctaLabel = 'Explore Now',
+            ctaUrl = 'https://cscorp.in/cv-builder'
         } = req.body || {};
 
         if (!['test', 'selected', 'all'].includes(mode)) {
@@ -899,8 +901,10 @@ router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, a
         const cleanHeadline = String(headline || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
         const cleanBadge = String(badgeText || 'NEW FEATURE LAUNCH').replace(/[\r\n]+/g, ' ').trim().slice(0, 60);
         const cleanMessage = String(message || '').trim().slice(0, 4000);
-        const cleanCtaLabel = String(ctaLabel || 'Explore ChaudharyStore').trim().slice(0, 60);
-        const cleanCtaUrl = String(ctaUrl || 'https://cscorp.in/store').trim();
+        const cleanHighlightsTitle = String(highlightsTitle || "What's New on CS Corporation").replace(/[\r\n]+/g, ' ').trim().slice(0, 100);
+        const cleanEmailTheme = emailTheme === 'dark-executive' ? 'dark-executive' : 'launch-orange';
+        const cleanCtaLabel = String(ctaLabel || 'Explore Now').trim().slice(0, 60);
+        const cleanCtaUrl = String(ctaUrl || 'https://cscorp.in/cv-builder').trim();
 
         if (!cleanSubject || !cleanHeadline || !cleanMessage) {
             return res.status(400).json({
@@ -968,6 +972,8 @@ router.post('/admin/broadcast-email', requireAdmin, storeBroadcastRateLimiter, a
                     headline: cleanHeadline,
                     message: cleanMessage,
                     highlights,
+                    highlightsTitle: cleanHighlightsTitle,
+                    emailTheme: cleanEmailTheme,
                     ctaLabel: cleanCtaLabel,
                     ctaUrl: cleanCtaUrl
                 });

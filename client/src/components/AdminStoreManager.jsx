@@ -82,6 +82,52 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [sampleQrDataUrl, setSampleQrDataUrl] = useState('');
     const [savingUpi, setSavingUpi] = useState(false);
 
+    // Ready-to-Send Announcement Email Templates (2 CV Builder formats + ChaudharyStore preset)
+    const ANNOUNCEMENT_TEMPLATES = [
+        {
+            id: 'cv-launch-warm',
+            name: 'CV Builder — Launch Spotlight',
+            tag: 'Template 1 • Warm Branded',
+            emailTheme: 'launch-orange',
+            subject: '🎉 Introducing ChaudharyCVBuilder — 20 Pro Resume Templates Now Live on cscorp.in!',
+            badgeText: 'NEW LAUNCH • FREE FOR MEMBERS',
+            headline: 'Build an Interview-Winning CV in Minutes with ChaudharyCVBuilder!',
+            message: 'We are thrilled to introduce ChaudharyCVBuilder — our brand-new, mobile-first Professional CV & Resume Studio built right into your CS Corporation (cscorp.in) account.\n\nChoose from 20 global recruiter-approved templates, customize colors and fonts live, check your instant ATS Readiness Score, and export crisp vector A4 PDFs with zero watermarks. Plus, your CVs automatically sync to your CSCORP cloud account across phone and laptop!',
+            highlightsTitle: 'What You Get Inside ChaudharyCVBuilder',
+            highlightsText: '20 Built-In Pro Templates: Harvard Classic, Jake’s LaTeX, Executive Slate, Swiss Grid, Tokyo Modern & more\nLive Split-Screen Studio & Mobile-First Editor — edit from phone or laptop seamlessly\nReal-Time ATS Readiness Score & Actionable Recruiter Audit\nAutomatic CSCORP Cloud Sync + Instant Watermark-Free Vector A4 PDF Export',
+            ctaLabel: 'Launch ChaudharyCVBuilder',
+            ctaUrl: 'https://cscorp.in/cv-builder'
+        },
+        {
+            id: 'cv-ats-dark',
+            name: 'CV Builder — ATS Career Upgrade',
+            tag: 'Template 2 • Dark Executive',
+            emailTheme: 'dark-executive',
+            subject: '🚀 Upgrade Your Resume Today — 20 ATS-Ready CV Templates + Cloud Sync Live!',
+            badgeText: 'CAREER STUDIO • ATS-OPTIMIZED',
+            headline: 'Stop Losing Interviews to Bad Formatting. Build an ATS-Ready CV Now.',
+            message: 'Did you know most enterprise hiring portals reject resumes before a human recruiter even sees them? That’s why we built ChaudharyCVBuilder on cscorp.in.\n\nSwitch between 20 industry-standard layouts in 1 click without retyping a single word — whether you are applying for Software Engineering, Finance, Executive Leadership, UI/UX Design, or Campus Placements.',
+            highlightsTitle: '4 Reasons Your Next Resume Belongs on ChaudharyCVBuilder',
+            highlightsText: 'Up to 100% ATS-Safe Single-Column Layouts (Harvard Classic, Jake’s LaTeX, Wall Street Finance, ATS Clean Pro)\n1-Click Template Switching & Custom Accent Palettes — zero reformatting hassle\nBuilt-In ATS Checker highlights missing metrics, keywords, and structure gaps instantly\nAuto-Saved to Your CSCORP Cloud Account — edit anytime on mobile or desktop & export clean A4 PDF',
+            ctaLabel: 'Create My Professional CV',
+            ctaUrl: 'https://cscorp.in/cv-builder'
+        },
+        {
+            id: 'store-launch',
+            name: 'ChaudharyStore Launch',
+            tag: 'Store Preset • Warm Branded',
+            emailTheme: 'launch-orange',
+            subject: '🚀 Introducing ChaudharyStore — Digital Services & Subscriptions Now Live!',
+            badgeText: 'NEW FEATURE LAUNCH',
+            headline: 'ChaudharyStore Is Now Live on cscorp.in!',
+            message: 'We are excited to launch ChaudharyStore — your new destination for curated digital services, subscriptions, and technical packages right inside your Chaudhary & Sons account.\n\nBrowse available services, submit an order request in seconds, pay effortlessly via UPI QR once approved, and track every step from your Profile.',
+            highlightsTitle: "What's New on ChaudharyStore",
+            highlightsText: 'Explore curated Digital Services & flexible Subscriptions (/month, /hour, /year)\nSimple 4-step workflow: Request Order → Admin Approval → UPI QR Payment → Fulfillment\nTrack live order progress, receipts, and delivery links directly in My Orders',
+            ctaLabel: 'Explore ChaudharyStore',
+            ctaUrl: 'https://cscorp.in/store'
+        }
+    ];
+
     // Feature Announcement Broadcast Email State
     const [showBroadcastModal, setShowBroadcastModal] = useState(false);
     const [sendingBroadcast, setSendingBroadcast] = useState(false);
@@ -91,15 +137,35 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
     const [loadingBroadcastUsers, setLoadingBroadcastUsers] = useState(false);
     const [selectedRecipientEmails, setSelectedRecipientEmails] = useState([]);
     const [recipientSearch, setRecipientSearch] = useState('');
-    const [broadcastForm, setBroadcastForm] = useState({
-        subject: '🚀 Introducing ChaudharyStore — Digital Services & Subscriptions Now Live!',
-        badgeText: 'NEW FEATURE LAUNCH',
-        headline: 'ChaudharyStore Is Now Live on cscorp.in!',
-        message: 'We are excited to launch ChaudharyStore — your new destination for curated digital services, subscriptions, and technical packages right inside your Chaudhary & Sons account.\n\nBrowse available services, submit an order request in seconds, pay effortlessly via UPI QR once approved, and track every step from your Profile.',
-        highlightsText: 'Explore curated Digital Services & flexible Subscriptions (/month, /hour, /year)\nSimple 4-step workflow: Request Order → Admin Approval → UPI QR Payment → Fulfillment\nTrack live order progress, receipts, and delivery links directly in My Orders',
-        ctaLabel: 'Explore ChaudharyStore',
-        ctaUrl: 'https://cscorp.in/store'
-    });
+    const [selectedAnnouncementTpl, setSelectedAnnouncementTpl] = useState('cv-launch-warm');
+    const [broadcastForm, setBroadcastForm] = useState(() => ({
+        emailTheme: ANNOUNCEMENT_TEMPLATES[0].emailTheme,
+        subject: ANNOUNCEMENT_TEMPLATES[0].subject,
+        badgeText: ANNOUNCEMENT_TEMPLATES[0].badgeText,
+        headline: ANNOUNCEMENT_TEMPLATES[0].headline,
+        message: ANNOUNCEMENT_TEMPLATES[0].message,
+        highlightsTitle: ANNOUNCEMENT_TEMPLATES[0].highlightsTitle,
+        highlightsText: ANNOUNCEMENT_TEMPLATES[0].highlightsText,
+        ctaLabel: ANNOUNCEMENT_TEMPLATES[0].ctaLabel,
+        ctaUrl: ANNOUNCEMENT_TEMPLATES[0].ctaUrl
+    }));
+
+    const applyAnnouncementTemplate = (tpl) => {
+        setSelectedAnnouncementTpl(tpl.id);
+        setConfirmBroadcastSend(false);
+        setBroadcastFeedback({ type: '', message: '' });
+        setBroadcastForm({
+            emailTheme: tpl.emailTheme,
+            subject: tpl.subject,
+            badgeText: tpl.badgeText,
+            headline: tpl.headline,
+            message: tpl.message,
+            highlightsTitle: tpl.highlightsTitle,
+            highlightsText: tpl.highlightsText,
+            ctaLabel: tpl.ctaLabel,
+            ctaUrl: tpl.ctaUrl
+        });
+    };
 
     useEffect(() => {
         if (mode === 'orders') {
@@ -542,10 +608,12 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                 body: JSON.stringify({
                     mode,
                     recipientEmails: mode === 'selected' ? selectedRecipientEmails : [],
+                    emailTheme: broadcastForm.emailTheme,
                     subject: broadcastForm.subject,
                     badgeText: broadcastForm.badgeText,
                     headline: broadcastForm.headline,
                     message: broadcastForm.message,
+                    highlightsTitle: broadcastForm.highlightsTitle,
                     highlights,
                     ctaLabel: broadcastForm.ctaLabel,
                     ctaUrl: broadcastForm.ctaUrl
@@ -1002,7 +1070,7 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                         <div className="modal-head">
                             <h2>
                                 <Megaphone size={20} style={{ display: 'inline', marginRight: 8, color: '#ea580c', verticalAlign: 'text-bottom' }} />
-                                Send ChaudharyStore Announcement Email
+                                Send CSCORP Announcement Email
                             </h2>
                             <button
                                 type="button"
@@ -1013,11 +1081,65 @@ const AdminStoreManager = ({ mode = 'orders', onCountsChange }) => {
                             </button>
                         </div>
 
-                        <p style={{ fontSize: '0.84rem', color: '#52525b', marginTop: -8, marginBottom: 14 }}>
-                            Each user receives an individual personalized email via Hostinger Mail API. Send a <strong>Test Email</strong> to yourself first to preview the design.
+                        <p style={{ fontSize: '0.84rem', color: '#52525b', marginTop: -8, marginBottom: 12 }}>
+                            Pick a ready-made announcement template below or customize every field. Send a <strong>Test Email</strong> to yourself first to preview the HTML design.
                         </p>
 
+                        {/* Announcement Template Selector (2 CV Builder Templates + Store Preset) */}
+                        <div style={{ marginBottom: 14 }}>
+                            <label style={{ display: 'block', fontSize: '0.76rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#52525b', marginBottom: 8 }}>
+                                Choose Announcement Template
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                                {ANNOUNCEMENT_TEMPLATES.map((tpl) => {
+                                    const active = selectedAnnouncementTpl === tpl.id;
+                                    return (
+                                        <button
+                                            key={tpl.id}
+                                            type="button"
+                                            onClick={() => applyAnnouncementTemplate(tpl)}
+                                            style={{
+                                                textAlign: 'left',
+                                                padding: '10px 12px',
+                                                borderRadius: 12,
+                                                border: active ? '2px solid #ea580c' : '1px solid #e4e4e7',
+                                                background: active ? '#fff7ed' : '#ffffff',
+                                                cursor: 'pointer',
+                                                transition: 'all 0.2s ease'
+                                            }}
+                                        >
+                                            <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#09090b', lineHeight: 1.25 }}>
+                                                {tpl.name}
+                                            </div>
+                                            <div style={{ fontSize: '0.68rem', fontWeight: 700, color: active ? '#ea580c' : '#71717a', marginTop: 3 }}>
+                                                {tpl.tag}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
                         <div className="modal-form-grid" style={{ marginBottom: 14 }}>
+                            <div className="modal-field">
+                                <label>Email Visual Layout</label>
+                                <select
+                                    value={broadcastForm.emailTheme}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, emailTheme: e.target.value })}
+                                >
+                                    <option value="launch-orange">Template A — Warm Orange Launch Spotlight</option>
+                                    <option value="dark-executive">Template B — Dark Obsidian Executive Hero</option>
+                                </select>
+                            </div>
+                            <div className="modal-field">
+                                <label>Highlights Box Heading</label>
+                                <input
+                                    type="text"
+                                    value={broadcastForm.highlightsTitle}
+                                    onChange={(e) => setBroadcastForm({ ...broadcastForm, highlightsTitle: e.target.value })}
+                                    maxLength={100}
+                                />
+                            </div>
                             <div className="modal-field full-width">
                                 <label>Email Subject *</label>
                                 <input

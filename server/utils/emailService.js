@@ -873,7 +873,7 @@ export const sendStoreOrderFulfilledEmail = async (order) => {
 };
 
 /**
- * Send Branded Feature Announcement / Promotional Email (e.g., ChaudharyStore Launch)
+ * Send Branded Feature Announcement / Promotional Email (Supports Multiple Visual Templates)
  */
 export const sendStoreAnnouncementEmail = async ({
     toEmail,
@@ -883,56 +883,136 @@ export const sendStoreAnnouncementEmail = async ({
     headline,
     message,
     highlights = [],
-    ctaLabel = 'Explore ChaudharyStore',
+    highlightsTitle = "What's New on CS Corporation",
+    emailTheme = 'launch-orange',
+    ctaLabel = 'Explore Now',
     ctaUrl
 }) => {
     const frontendUrl = getPrimaryFrontendUrl();
     const { hostingerMailToken, brevoApiKey } = getEmailConfig();
     const safeCtaUrl = /^https?:\/\//i.test(String(ctaUrl || '').trim())
         ? String(ctaUrl).trim()
-        : `${frontendUrl}/store`;
+        : `${frontendUrl}/cv-builder`;
 
     const safeName = escapeHtml(recipientName || 'Member');
+    const safeBadge = escapeHtml(badgeText || 'NEW FEATURE LAUNCH');
+    const safeHeadline = escapeHtml(headline || '');
     const safeMessage = escapeHtml(message || '').replace(/\n/g, '<br/>');
+    const safeHighlightsTitle = escapeHtml(highlightsTitle || "What's New");
+    const safeCtaLabel = escapeHtml(ctaLabel || 'Explore Now');
     const cleanHighlights = Array.isArray(highlights)
         ? highlights.map((h) => String(h || '').trim()).filter(Boolean).slice(0, 8)
         : [];
 
-    const highlightsHtml = cleanHighlights.length > 0
-        ? `
-            <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 14px; padding: 16px 18px; margin: 18px 0;">
-                <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #c2410c; margin-bottom: 10px;">
-                    ✨ What&apos;s New on ChaudharyStore
-                </div>
-                <ul style="margin: 0; padding-left: 18px; color: #7c2d12; font-size: 13.5px; line-height: 1.7;">
-                    ${cleanHighlights.map((item) => `<li style="margin-bottom: 4px;">${escapeHtml(item)}</li>`).join('')}
-                </ul>
-            </div>
-        `
-        : '';
+    let html = '';
 
-    const html = buildStoreEmailShell({
-        badgeText,
-        badgeColor: '#f97316',
-        title: headline,
-        subtitle: 'Chaudhary & Sons (cscorp.in) • Product Update',
-        bodyHtml: `
-            <p style="margin-top: 0;">Hi <strong>${safeName}</strong>,</p>
-            <p style="margin: 0 0 12px 0;">${safeMessage}</p>
-            ${highlightsHtml}
-            <p style="font-size: 12.5px; color: #52525b; margin-top: 18px;">
-                Need help or have a custom requirement? Reply directly or write to <a href="mailto:support@cscorp.in" style="color: #ea580c; font-weight: 700; text-decoration: none;">support@cscorp.in</a>.
-            </p>
-        `,
-        ctaLabel,
-        ctaUrl: safeCtaUrl,
-        footerText: 'Chaudhary & Sons (cscorp.in) • You received this feature update because you have an account on cscorp.in'
-    });
+    if (emailTheme === 'dark-executive') {
+        // TEMPLATE LAYOUT B: Dark Obsidian Executive Hero + Numbered Feature Bento
+        const numberedHighlightsHtml = cleanHighlights.length > 0
+            ? `
+                <div style="background: #fafafa; border: 1px solid #e4e4e7; border-radius: 14px; padding: 18px 20px; margin: 20px 0;">
+                    <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.12em; color: #ea580c; margin-bottom: 12px;">
+                        ${safeHighlightsTitle}
+                    </div>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                        ${cleanHighlights.map((item, idx) => `
+                            <tr>
+                                <td width="28" valign="top" style="padding: 5px 0;">
+                                    <span style="display: inline-block; width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 999px; background: #09090b; color: #fb923c; font-size: 11px; font-weight: 800;">
+                                        ${idx + 1}
+                                    </span>
+                                </td>
+                                <td valign="top" style="padding: 5px 0 5px 8px; color: #18181b; font-size: 13.5px; line-height: 1.55;">
+                                    ${escapeHtml(item)}
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </table>
+                </div>
+            `
+            : '';
+
+        html = `
+            <!DOCTYPE html>
+            <html>
+            <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /></head>
+            <body style="margin: 0; padding: 24px 12px; background: #f4f4f8; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #09090b;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 20px; overflow: hidden; border: 1px solid #e4e4e7; box-shadow: 0 12px 32px rgba(9,9,11,0.08);">
+                    <tr>
+                        <td style="background: #09090b; padding: 30px 28px 26px; border-bottom: 4px solid #f97316;">
+                            <div style="font-size: 10.5px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: #fb923c; margin-bottom: 10px;">
+                                ● ${safeBadge}
+                            </div>
+                            <h1 style="margin: 0; font-size: 24px; line-height: 1.25; font-weight: 800; color: #ffffff; letter-spacing: -0.02em;">
+                                ${safeHeadline}
+                            </h1>
+                            <div style="margin-top: 10px; font-size: 12px; color: #a1a1aa;">
+                                CS Corporation (cscorp.in) • Career &amp; Productivity Ecosystem
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 26px 28px 24px; font-size: 14.5px; line-height: 1.68; color: #27272a;">
+                            <p style="margin: 0 0 12px 0;">Hi <strong style="color: #09090b;">${safeName}</strong>,</p>
+                            <p style="margin: 0 0 14px 0;">${safeMessage}</p>
+                            ${numberedHighlightsHtml}
+                            <div style="text-align: center; margin: 26px 0 14px;">
+                                <a href="${safeCtaUrl}" style="display: inline-block; padding: 14px 30px; border-radius: 999px; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); background-color: #ea580c; color: #ffffff; text-decoration: none; font-weight: 800; font-size: 14px; letter-spacing: 0.01em;">
+                                    ${safeCtaLabel} &rarr;
+                                </a>
+                            </div>
+                            <p style="font-size: 12px; color: #71717a; text-align: center; margin: 18px 0 0;">
+                                Questions or feedback? Reply directly or write to <a href="mailto:support@cscorp.in" style="color: #ea580c; font-weight: 700; text-decoration: none;">support@cscorp.in</a>.
+                            </p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="background: #fafafc; padding: 16px 24px; border-top: 1px solid #ececef; text-align: center; font-size: 11.5px; color: #71717a;">
+                            Chaudhary &amp; Sons Corporation (cscorp.in) • You received this product update because you have an account on cscorp.in.
+                        </td>
+                    </tr>
+                </table>
+            </body>
+            </html>
+        `;
+    } else {
+        // TEMPLATE LAYOUT A: Warm Branded Launch Spotlight Card
+        const highlightsHtml = cleanHighlights.length > 0
+            ? `
+                <div style="background: #fff7ed; border: 1px solid #fed7aa; border-radius: 14px; padding: 16px 18px; margin: 18px 0;">
+                    <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #c2410c; margin-bottom: 10px;">
+                        ✨ ${safeHighlightsTitle}
+                    </div>
+                    <ul style="margin: 0; padding-left: 18px; color: #7c2d12; font-size: 13.5px; line-height: 1.7;">
+                        ${cleanHighlights.map((item) => `<li style="margin-bottom: 4px;">${escapeHtml(item)}</li>`).join('')}
+                    </ul>
+                </div>
+            `
+            : '';
+
+        html = buildStoreEmailShell({
+            badgeText,
+            badgeColor: '#f97316',
+            title: headline,
+            subtitle: 'Chaudhary & Sons (cscorp.in) • Product Update',
+            bodyHtml: `
+                <p style="margin-top: 0;">Hi <strong>${safeName}</strong>,</p>
+                <p style="margin: 0 0 12px 0;">${safeMessage}</p>
+                ${highlightsHtml}
+                <p style="font-size: 12.5px; color: #52525b; margin-top: 18px;">
+                    Need help or have a custom requirement? Reply directly or write to <a href="mailto:support@cscorp.in" style="color: #ea580c; font-weight: 700; text-decoration: none;">support@cscorp.in</a>.
+                </p>
+            `,
+            ctaLabel,
+            ctaUrl: safeCtaUrl,
+            footerText: 'Chaudhary & Sons (cscorp.in) • You received this feature update because you have an account on cscorp.in'
+        });
+    }
 
     const text = `Hi ${recipientName || 'Member'},\n\n${headline}\n\n${message}\n\n${cleanHighlights.map((h) => `- ${h}`).join('\n')}\n\n${ctaLabel}: ${safeCtaUrl}\n\nSupport: support@cscorp.in`;
 
     if (!hostingerMailToken && !brevoApiKey) {
-        console.log(`[ANNOUNCEMENT DEV MOCK] To: ${toEmail} | Subject: ${subject}`);
+        console.log(`[ANNOUNCEMENT DEV MOCK] To: ${toEmail} | Theme: ${emailTheme} | Subject: ${subject}`);
         return { sent: true, provider: 'mock' };
     }
 
@@ -942,7 +1022,7 @@ export const sendStoreAnnouncementEmail = async ({
         subject,
         html,
         text,
-        logLabel: 'ChaudharyStore Announcement'
+        logLabel: 'CSCorp Feature Announcement'
     });
 };
 
