@@ -5,7 +5,6 @@
 
 .cvb-root {
   --cvb-nav-offset: 84px;
-  --cvb-subbar-height: 52px;
   min-height: 100dvh;
   position: relative;
 }
@@ -22,19 +21,37 @@
   }
 }
 
+/* Crisp solid white strip behind CSCORP's transparent fixed navbar in Studio mode */
+.cvb-studio-nav-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--cvb-nav-offset);
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid #e4e4e7;
+  z-index: 35;
+  pointer-events: none;
+}
+
+/* Clean non-overlapping sub-toolbar (normal document/flex flow, never collides) */
 .cvb-subbar {
-  position: sticky;
-  top: var(--cvb-nav-offset);
-  z-index: 40;
-  height: var(--cvb-subbar-height);
-  background: rgba(255, 255, 255, 0.92);
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 54px;
+  padding: 7px 0;
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-bottom: 1px solid #e4e4e7;
 }
 
 .cvb-gallery-wrap {
-  padding-top: calc(var(--cvb-nav-offset) + 8px);
+  padding-top: var(--cvb-nav-offset);
 }
 
 .cvb-studio-shell {
@@ -43,10 +60,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  box-sizing: border-box;
 }
 
 .cvb-studio-inner {
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
   display: flex;
   flex-direction: column;

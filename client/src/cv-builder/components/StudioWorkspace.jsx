@@ -195,32 +195,36 @@ const StudioWorkspace = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={onOpenGallery}
-                className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 hover:border-zinc-400 text-[11px] font-bold text-zinc-700"
-              >
-                <LayoutGrid size={12} className="text-orange-600" />
-                <span>Browse All 20</span>
-              </button>
+              {!embeddedInCscorp && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onOpenGallery}
+                    className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 hover:border-zinc-400 text-[11px] font-bold text-zinc-700"
+                  >
+                    <LayoutGrid size={12} className="text-orange-600" />
+                    <span>Browse All 20</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={onOpenAtsModal}
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-extrabold text-emerald-700"
-              >
-                <ShieldCheck size={12} />
-                <span>{atsScore}%</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={onOpenAtsModal}
+                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-extrabold text-emerald-700"
+                  >
+                    <ShieldCheck size={12} />
+                    <span>{atsScore}%</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={onDownloadPdf}
-                className="hidden lg:inline-flex btn-primary !py-1.5 !px-3.5 !text-xs"
-              >
-                <Download size={13} />
-                <span>Print / Save PDF</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={onDownloadPdf}
+                    className="hidden lg:inline-flex btn-primary !py-1.5 !px-3.5 !text-xs"
+                  >
+                    <Download size={13} />
+                    <span>Print / Save PDF</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 

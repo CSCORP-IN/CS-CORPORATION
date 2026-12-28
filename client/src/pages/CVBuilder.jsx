@@ -194,7 +194,7 @@ const CVBuilder = () => {
 
   const SubToolbar = (
     <div className="no-print cvb-subbar">
-      <div className="max-w-[1440px] h-full mx-auto px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
+      <div className="max-w-[1440px] min-h-[40px] mx-auto px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-2">
         {/* Desktop View Switcher */}
         <div className="hidden lg:flex items-center bg-zinc-100 p-1 rounded-full border border-zinc-200/80">
           <button
@@ -305,6 +305,7 @@ const CVBuilder = () => {
           </div>
         ) : (
           <div className="cvb-studio-shell">
+            <div className="cvb-studio-nav-backdrop" aria-hidden="true" />
             {SubToolbar}
             <div className="cvb-studio-inner">
               <StudioWorkspace
