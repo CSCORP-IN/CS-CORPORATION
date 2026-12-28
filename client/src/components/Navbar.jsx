@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { 
     X, BookOpen, PenTool, LayoutDashboard, Home, GraduationCap, 
-    FileText, ArrowUpRight, Truck, Layers, LogIn, LogOut, User, Wallet, FolderLock, Sliders, ShoppingBag
+    FileText, ArrowUpRight, Truck, Layers, LogIn, LogOut, User, Wallet, FolderLock, Sliders, ShoppingBag, FileBadge
 } from 'lucide-react';
 import Logo from './Logo';
 import { useAuth } from '../context/AuthContext';
@@ -187,6 +187,17 @@ const Navbar = () => {
                                         <div className="dropdown-item-info">
                                             <span className="dropdown-item-title">ChaudharyStore</span>
                                             <span className="dropdown-item-desc">Digital Services &amp; UPI QR Orders</span>
+                                        </div>
+                                    </NavLink>
+                                </li>
+                            )}
+                            {canShow('cvbuilder') && (
+                                <li>
+                                    <NavLink to="/cv-builder" onClick={() => setIsOpen(false)} className="dropdown-item-link">
+                                        <div className="dropdown-item-icon"><FileBadge size={18} /></div>
+                                        <div className="dropdown-item-info">
+                                            <span className="dropdown-item-title">ChaudharyCVBuilder</span>
+                                            <span className="dropdown-item-desc">20 Pro Resume Templates &amp; Vector PDF</span>
                                         </div>
                                     </NavLink>
                                 </li>

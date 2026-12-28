@@ -6,7 +6,7 @@ import { getAuthHeaders } from '../utils/authToken';
 import {
     Wallet, FolderLock, FileText, BookOpen, GraduationCap,
     Layers, Plus, ArrowRight, ShieldCheck, TrendingUp, Sparkles,
-    Calendar, CheckCircle2, AlertCircle, RefreshCw, Sliders, ChevronRight, ShoppingBag
+    Calendar, CheckCircle2, AlertCircle, RefreshCw, Sliders, ChevronRight, ShoppingBag, FileBadge
 } from 'lucide-react';
 import WorkspacePreferencesModal, { AVAILABLE_MODULES } from '../components/WorkspacePreferencesModal';
 import './AppDashboard.css';
@@ -188,6 +188,12 @@ const AppDashboard = () => {
                         <span>ChaudharyStore</span>
                     </Link>
                 )}
+                {isModuleActive('cvbuilder') && (
+                    <Link to="/cv-builder" className="quick-action-chip orange">
+                        <FileBadge size={15} />
+                        <span>CV Builder</span>
+                    </Link>
+                )}
             </div>
 
             {/* SUMMARY CARDS STACK (Vertical Mobile-First Layout) */}
@@ -359,6 +365,46 @@ const AppDashboard = () => {
                                 <Link to="/cslocker" className="dash-empty-btn">+ Upload Documents</Link>
                             </div>
                         )}
+                    </div>
+                )}
+
+                {/* 3. CHAUDHARY CV BUILDER SUMMARY */}
+                {isModuleActive('cvbuilder') && (
+                    <div className="app-dash-card card-khatakit">
+                        <div className="app-dash-card-header">
+                            <div className="app-dash-card-title-group">
+                                <div className="app-dash-icon-circle orange">
+                                    <FileBadge size={18} />
+                                </div>
+                                <div>
+                                    <h3>ChaudharyCVBuilder</h3>
+                                    <span className="card-sub-tag">20 Pro Templates • ATS &amp; Vector PDF</span>
+                                </div>
+                            </div>
+                            <Link to="/cv-builder" className="card-action-arrow">
+                                <span>Open Studio</span>
+                                <ChevronRight size={16} />
+                            </Link>
+                        </div>
+
+                        <div className="app-dash-metrics-grid">
+                            <div className="dash-metric-item">
+                                <span className="metric-label">Built-In Templates</span>
+                                <strong className="metric-val text-orange">20</strong>
+                                <small className="metric-sub">ATS, Executive, Tech &amp; Creative</small>
+                            </div>
+                            <div className="dash-metric-item">
+                                <span className="metric-label">Export Format</span>
+                                <strong className="metric-val">A4 PDF</strong>
+                                <small className="metric-sub">Instant vector, zero watermark</small>
+                            </div>
+                        </div>
+
+                        <div className="card-mini-action-row">
+                            <Link to="/cv-builder" className="card-inline-link">
+                                <Plus size={14} /> Build or Edit Your CV
+                            </Link>
+                        </div>
                     </div>
                 )}
 

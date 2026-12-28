@@ -46,6 +46,10 @@ const BRAND_CONFIGS = {
         words: ['Chaudhary', 'cscorp.in', 'चौधरी'],
         bottom: 'STORE'
     },
+    'cvbuilder': {
+        words: ['Chaudhary', 'cscorp.in', 'चौधरी'],
+        bottom: 'CV BUILDER'
+    },
     'default': {
         words: ['Chaudhary', 'cscorp.in', 'चौधरी'],
         bottom: '& SONS'
@@ -60,6 +64,7 @@ const Logo = ({ className = "", variant }) => {
         location?.pathname?.startsWith('/khatakit') ? 'khatakit' :
         location?.pathname?.startsWith('/cslocker') ? 'cslocker' :
         location?.pathname?.startsWith('/store') ? 'store' :
+        location?.pathname?.startsWith('/cv-builder') ? 'cvbuilder' :
         (location?.pathname === '/anant-chaudhary' || location?.pathname === '/anant') ? 'anant' :
         (location?.pathname === '/ankit-chaudhary' || location?.pathname === '/ankit' || location?.pathname === '/resume') ? 'ankit' :
         (location?.pathname === '/chaudhary-and-sons' || location?.pathname === '/' || location?.pathname === '/profile' || location?.pathname.startsWith('/admin')) ? 'sons' :

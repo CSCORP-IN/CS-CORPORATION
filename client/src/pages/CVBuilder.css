@@ -1,0 +1,164 @@
+/* ==========================================================================
+   CHAUDHARY CV BUILDER — CSCORP MERGED MODULE STYLES
+   Scoped utilities, responsive top-bar alignment & vector A4 PDF print rules
+   ========================================================================== */
+
+.cvb-root {
+  --cvb-nav-offset: 84px;
+  --cvb-subbar-height: 52px;
+  min-height: 100dvh;
+  position: relative;
+}
+
+@media (max-width: 768px) {
+  .cvb-root {
+    --cvb-nav-offset: 72px;
+  }
+}
+
+@media (max-width: 480px) {
+  .cvb-root {
+    --cvb-nav-offset: 66px;
+  }
+}
+
+.cvb-subbar {
+  position: sticky;
+  top: var(--cvb-nav-offset);
+  z-index: 40;
+  height: var(--cvb-subbar-height);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid #e4e4e7;
+}
+
+.cvb-gallery-wrap {
+  padding-top: calc(var(--cvb-nav-offset) + 8px);
+}
+
+.cvb-studio-shell {
+  padding-top: var(--cvb-nav-offset);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cvb-studio-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 70px;
+}
+
+@media (min-width: 1024px) {
+  .cvb-studio-inner {
+    padding-bottom: 0;
+  }
+}
+
+/* Gradient Accent Text */
+.cs-hero-gradient-text {
+  background: linear-gradient(115deg, #09090b 0%, #27272a 38%, #ea580c 68%, #f97316 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Hide Scrollbars for Mobile Horizontal Swipe Strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Mobile Safe-Area Bottom Helper */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.cvb-mobile-footer-spacer {
+  padding-bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 1024px) {
+  .cvb-mobile-footer-spacer {
+    padding-bottom: 24px;
+  }
+}
+
+/* A4 Paper Canvas Standards (794px x 1123px at 96dpi) */
+.cv-paper-a4 {
+  width: 794px;
+  min-height: 1123px;
+  background: #ffffff;
+  color: #09090b;
+  position: relative;
+  box-sizing: border-box;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+  color-adjust: exact !important;
+}
+
+.cv-paper-a4 * {
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+
+/* High-Fidelity Vector A4 PDF Print Rules */
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    width: 210mm !important;
+    min-height: 297mm !important;
+    overflow: visible !important;
+  }
+
+  .no-print,
+  .zain-exact-header,
+  .cyber-footer {
+    display: none !important;
+  }
+
+  .app,
+  .content {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .print-only-root {
+    display: block !important;
+    position: static !important;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  .cv-paper-a4 {
+    width: 210mm !important;
+    min-height: 297mm !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    border: none !important;
+  }
+}

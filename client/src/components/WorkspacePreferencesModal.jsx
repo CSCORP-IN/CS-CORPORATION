@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Wallet, FolderLock, FileText, BookOpen, GraduationCap, 
-    Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck, ShoppingBag
+    Layers, Check, Sparkles, ArrowRight, Eye, ShieldCheck, ShoppingBag, FileBadge
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import './WorkspacePreferencesModal.css';
@@ -16,6 +16,15 @@ export const AVAILABLE_MODULES = [
         icon: ShoppingBag,
         color: '#f97316',
         route: '/store'
+    },
+    {
+        id: 'cvbuilder',
+        title: 'ChaudharyCVBuilder',
+        tag: '20 Pro CV Templates',
+        desc: 'Build ATS-ready, executive, tech & creative resumes with live A4 preview and instant vector PDF export.',
+        icon: FileBadge,
+        color: '#ea580c',
+        route: '/cv-builder'
     },
     {
         id: 'khatakit',

@@ -142,6 +142,18 @@ const ChaudharySons = () => {
             tags: ['Live Masterclasses', 'Hands-On Labs', 'Modular Learning', 'Mentorship'],
             link: '/courses',
             actionText: 'Visit'
+        },
+        {
+            id: 'cvbuilder',
+            badge: 'CAREER STUDIO',
+            badgeColor: '#ea580c',
+            title: 'ChaudharyCVBuilder',
+            tagline: 'Professional Multi-Template CV & Resume Builder',
+            desc: 'Create ATS-ready, executive, technical, creative, and academic resumes with 20 built-in global templates, live A4 editing, ATS scoring, and instant vector PDF export.',
+            stats: ['20 Pro Templates', 'Live ATS Audit', 'Free Vector A4 PDF'],
+            tags: ['Harvard & LaTeX ATS', 'Executive & Tech', 'Mobile-First Studio', 'Zero Watermark'],
+            link: '/cv-builder',
+            actionText: 'Launch'
         }
     ];
 

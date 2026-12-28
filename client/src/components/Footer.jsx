@@ -64,6 +64,7 @@ const Footer = () => {
                             <li><Link to="/">Parent Organization</Link></li>
                             <li><Link to="/docs">Knowledge Base & Scripts</Link></li>
                             <li><Link to="/courses">Live Maximo Bootcamp</Link></li>
+                            <li><Link to="/cv-builder">ChaudharyCVBuilder (20 Templates)</Link></li>
                             <li><Link to="/articles">Technical Publications</Link></li>
                             <li><Link to="/post">Publish an Article</Link></li>
                         </ul>

@@ -20,6 +20,7 @@ import ThankYou from './pages/ThankYou';
 import KhataKit from './pages/KhataKit';
 import CSLocker from './pages/CSLocker';
 import Store from './pages/Store';
+import CVBuilder from './pages/CVBuilder';
 import AppDashboard from './pages/AppDashboard';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import WorkspacePreferencesModal from './components/WorkspacePreferencesModal';
@@ -51,8 +52,10 @@ function AppRoutes() {
   const isArticlesSubdomain = hostname === 'articles.cscorp.in' || hostname === 'blog.cscorp.in' || hostname.startsWith('articles.') || hostname.startsWith('blog.');
   const isKhataKitSubdomain = hostname === 'khatakit.cscorp.in' || hostname.startsWith('khatakit.');
   const isCSLockerSubdomain = hostname === 'cslocker.cscorp.in' || hostname === 'locker.cscorp.in' || hostname.startsWith('cslocker.') || hostname.startsWith('locker.');
+  const isCVBuilderSubdomain = hostname === 'cv.cscorp.in' || hostname === 'cvbuilder.cscorp.in' || hostname.startsWith('cv.');
 
   const isThankYouPage = location.pathname === '/thankyou' || location.pathname === '/thank-you';
+  const isCVBuilderPage = location.pathname.startsWith('/cv-builder') || isCVBuilderSubdomain;
 
   // Landing Page Strategy for cscorp.in (Both Web & Mobile App):
   // 1. If user is logged in -> Open Personal User Dashboard (/dashboard)
@@ -61,6 +64,7 @@ function AppRoutes() {
   const onlyKhataKit = userModules.length === 1 && userModules[0] === 'khatakit';
   const onlyCSLocker = userModules.length === 1 && userModules[0] === 'cslocker';
   const onlyStore = userModules.length === 1 && userModules[0] === 'store';
+  const onlyCVBuilder = userModules.length === 1 && userModules[0] === 'cvbuilder';
 
   const getSubdomainHome = () => {
     if (isAnantSubdomain) return <AnantPortfolio />;
@@ -70,12 +74,14 @@ function AppRoutes() {
     if (isArticlesSubdomain) return <Articles />;
     if (isKhataKitSubdomain) return <KhataKit />;
     if (isCSLockerSubdomain) return <CSLocker />;
+    if (isCVBuilderSubdomain) return <CVBuilder />;
 
     // When Authenticated on Main Domain:
     if (isAuthenticated) {
         if (onlyKhataKit) return <KhataKit />;
         if (onlyCSLocker) return <CSLocker />;
         if (onlyStore) return <Store />;
+        if (onlyCVBuilder) return <CVBuilder />;
         return <AppDashboard />;
     }
 
@@ -117,12 +123,14 @@ function AppRoutes() {
           <Route path="/khatakit" element={<KhataKit />} />
           <Route path="/cslocker" element={<CSLocker />} />
           <Route path="/store" element={<Store />} />
+          <Route path="/cv-builder" element={<CVBuilder />} />
+          <Route path="/cvbuilder" element={<Navigate to="/cv-builder" replace />} />
           <Route path="/privacy-policy" element={<PrivacyPolicy />} />
           <Route path="/privacy" element={<Navigate to="/privacy-policy" replace />} />
           <Route path="/terms" element={<PrivacyPolicy />} />
         </Routes>
       </main>
-      {!isThankYouPage && <Footer />}
+      {!isThankYouPage && !isCVBuilderPage && <Footer />}
 
       {/* First-time Onboarding Modal for New Accounts */}
       <WorkspacePreferencesModal
