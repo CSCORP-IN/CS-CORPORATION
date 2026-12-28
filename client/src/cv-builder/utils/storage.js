@@ -1,6 +1,14 @@
 import { SAMPLE_PROFILES, cloneData } from '../data/sampleProfiles';
 
-const STORAGE_KEY = 'chaudhary_cv_builder_workspace_v1';
+const STORAGE_PREFIX = 'chaudhary_cv_builder_workspace_v1';
+
+const getStorageKey = (scopeKey) => {
+  const clean = String(scopeKey || 'guest')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9@._-]/g, '_');
+  return `${STORAGE_PREFIX}_${clean || 'guest'}`;
+};
 
 export const createDefaultResumeRecord = (
   title = 'Aarav Chaudhary — Architect CV',
@@ -11,16 +19,18 @@ export const createDefaultResumeRecord = (
   title,
   updatedAt: new Date().toISOString(),
   templateId,
-  accentColor: null, // null means use template default accent
+  accentColor: null,
   fontOverride: 'default',
   density: 'balanced',
   hiddenSections: [],
   data,
 });
 
-export function loadWorkspaceState() {
+export function loadWorkspaceState(scopeKey = 'guest') {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    // Check user-scoped key first, fallback to legacy unscoped key for seamless upgrade
+    const scopedRaw = localStorage.getItem(getStorageKey(scopeKey));
+    const raw = scopedRaw || (scopeKey === 'guest' ? localStorage.getItem(STORAGE_PREFIX) : null);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.resumes) && parsed.resumes.length > 0) {
@@ -42,9 +52,9 @@ export function loadWorkspaceState() {
   };
 }
 
-export function saveWorkspaceState(state) {
+export function saveWorkspaceState(state, scopeKey = 'guest') {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(getStorageKey(scopeKey), JSON.stringify(state));
   } catch (err) {
     console.warn('ChaudharyCVBuilder: Failed to persist workspace', err);
   }

@@ -37,6 +37,7 @@ const AppDashboard = () => {
         } catch { return null; }
     });
     const [storeOrders, setStoreOrders] = useState([]);
+    const [cvCount, setCvCount] = useState(null);
     const [loading, setLoading] = useState(() => !(khataSummary || lockerSummary || profileStats));
     const [showPrefModal, setShowPrefModal] = useState(false);
 
@@ -105,6 +106,19 @@ const AppDashboard = () => {
                     const sData = await storeRes.json();
                     if (sData.success && Array.isArray(sData.orders)) {
                         setStoreOrders(sData.orders);
+                    }
+                }
+            }
+
+            // 5. Fetch Cloud Saved CVs count if module active
+            if (isModuleActive('cvbuilder')) {
+                const cvRes = await fetch(`${API_BASE_URL}/api/cv-builder/resumes`, {
+                    headers: getAuthHeaders()
+                });
+                if (cvRes.ok) {
+                    const cData = await cvRes.json();
+                    if (cData.success && typeof cData.count === 'number') {
+                        setCvCount(cData.count);
                     }
                 }
             }
@@ -389,14 +403,14 @@ const AppDashboard = () => {
 
                         <div className="app-dash-metrics-grid">
                             <div className="dash-metric-item">
-                                <span className="metric-label">Built-In Templates</span>
-                                <strong className="metric-val text-orange">20</strong>
-                                <small className="metric-sub">ATS, Executive, Tech &amp; Creative</small>
+                                <span className="metric-label">Saved in Cloud</span>
+                                <strong className="metric-val text-orange">{cvCount !== null ? cvCount : '—'}</strong>
+                                <small className="metric-sub">Synced across your devices</small>
                             </div>
                             <div className="dash-metric-item">
-                                <span className="metric-label">Export Format</span>
-                                <strong className="metric-val">A4 PDF</strong>
-                                <small className="metric-sub">Instant vector, zero watermark</small>
+                                <span className="metric-label">Built-In Templates</span>
+                                <strong className="metric-val">20</strong>
+                                <small className="metric-sub">ATS, Executive, Tech &amp; Creative</small>
                             </div>
                         </div>
 

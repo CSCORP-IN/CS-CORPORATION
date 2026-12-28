@@ -336,6 +336,24 @@ const SCHEMA_STATEMENTS = [
         KEY idx_store_orders_user_email (user_email),
         KEY idx_store_orders_status (status),
         KEY idx_store_orders_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+
+    `CREATE TABLE IF NOT EXISTS cv_resumes (
+        id VARCHAR(80) NOT NULL PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        user_email VARCHAR(191) NOT NULL,
+        title VARCHAR(255) NOT NULL DEFAULT 'Untitled CV',
+        template_id VARCHAR(80) NOT NULL DEFAULT 'cscorp-signature',
+        accent_color VARCHAR(32) NULL,
+        font_override VARCHAR(64) NOT NULL DEFAULT 'default',
+        density VARCHAR(32) NOT NULL DEFAULT 'balanced',
+        hidden_sections TEXT NULL,
+        cv_data LONGTEXT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_cv_resumes_user_id (user_id),
+        KEY idx_cv_resumes_user_email (user_email),
+        KEY idx_cv_resumes_updated (updated_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
 ];
 

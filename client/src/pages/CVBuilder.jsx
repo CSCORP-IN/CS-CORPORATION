@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   LayoutGrid,
   FileEdit,
@@ -6,8 +6,13 @@ import {
   FolderOpen,
   ShieldCheck,
   Sparkles,
+  Cloud,
+  CloudOff,
+  Loader2,
 } from 'lucide-react';
+import API_BASE_URL from '../config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../utils/authToken';
 import LandingGallery from '../cv-builder/components/LandingGallery';
 import StudioWorkspace from '../cv-builder/components/StudioWorkspace';
 import MobileBottomBar from '../cv-builder/components/MobileBottomBar';
@@ -29,17 +34,124 @@ import { analyzeResumeAts } from '../cv-builder/utils/atsAnalyzer';
 import './CVBuilder.css';
 
 const CVBuilder = () => {
-  const { user } = useAuth();
-  const [workspace, setWorkspace] = useState(() => loadWorkspaceState());
+  const { isAuthenticated, user } = useAuth();
+  const scopeKey = isAuthenticated && user?.email ? user.email.toLowerCase() : 'guest';
+
+  const [workspace, setWorkspace] = useState(() => loadWorkspaceState(scopeKey));
   const [activeView, setActiveView] = useState('gallery'); // 'gallery' | 'studio'
   const [studioMode, setStudioMode] = useState('content'); // 'content' | 'design' | 'preview'
   const [atsModalOpen, setAtsModalOpen] = useState(false);
   const [savedModalOpen, setSavedModalOpen] = useState(false);
 
-  // Auto-save to localStorage
+  // Cloud sync state: 'guest' | 'loading' | 'saving' | 'saved' | 'error'
+  const [syncStatus, setSyncStatus] = useState(isAuthenticated ? 'loading' : 'guest');
+  const cloudHydratedRef = useRef(false);
+  const saveTimerRef = useRef(null);
+
+  // Switch local cache bucket cleanly if user logs in / switches account
   useEffect(() => {
-    saveWorkspaceState(workspace);
-  }, [workspace]);
+    cloudHydratedRef.current = false;
+    setWorkspace(loadWorkspaceState(scopeKey));
+    setSyncStatus(isAuthenticated ? 'loading' : 'guest');
+  }, [scopeKey, isAuthenticated]);
+
+  // Persist locally on every workspace change (instant offline resilience)
+  useEffect(() => {
+    saveWorkspaceState(workspace, scopeKey);
+  }, [workspace, scopeKey]);
+
+  // Push a single CV record to CSCORP Cloud (MySQL/MongoDB)
+  const saveResumeToCloud = useCallback(
+    async (record) => {
+      if (!isAuthenticated || !record?.id) return;
+      setSyncStatus('saving');
+      try {
+        const res = await fetch(
+          `${API_BASE_URL}/api/cv-builder/resumes/${encodeURIComponent(record.id)}`,
+          {
+            method: 'PUT',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify(record),
+          }
+        );
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.success && json.resume?.id && json.resume.id !== record.id) {
+          // If server assigned a fresh non-colliding ID, update locally
+          setWorkspace((prev) => ({
+            resumes: prev.resumes.map((r) => (r.id === record.id ? { ...r, id: json.resume.id } : r)),
+            activeId: prev.activeId === record.id ? json.resume.id : prev.activeId,
+          }));
+        }
+        setSyncStatus('saved');
+      } catch (err) {
+        console.error('CV cloud save error:', err);
+        setSyncStatus('error');
+      }
+    },
+    [isAuthenticated]
+  );
+
+  // Initial Cloud Hydrate on mount / login
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setSyncStatus('guest');
+      return;
+    }
+
+    let cancelled = false;
+    const hydrateFromCloud = async () => {
+      setSyncStatus('loading');
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/cv-builder/resumes`, {
+          headers: getAuthHeaders(),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (cancelled) return;
+
+        if (json.success && Array.isArray(json.resumes) && json.resumes.length > 0) {
+          setWorkspace((prev) => {
+            const activeStillExists = json.resumes.some((r) => r.id === prev.activeId);
+            return {
+              resumes: json.resumes,
+              activeId: activeStillExists ? prev.activeId : json.resumes[0].id,
+            };
+          });
+          cloudHydratedRef.current = true;
+          setSyncStatus('saved');
+        } else {
+          // First-time cloud user: sync current local starter/draft CV(s) up to cloud
+          const localState = loadWorkspaceState(scopeKey);
+          const syncRes = await fetch(`${API_BASE_URL}/api/cv-builder/resumes/sync`, {
+            method: 'POST',
+            headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ resumes: localState.resumes }),
+          });
+          if (!cancelled && syncRes.ok) {
+            const syncJson = await syncRes.json();
+            if (syncJson.success && Array.isArray(syncJson.resumes) && syncJson.resumes.length > 0) {
+              setWorkspace({
+                resumes: syncJson.resumes,
+                activeId: syncJson.resumes[0].id,
+              });
+            }
+          }
+          cloudHydratedRef.current = true;
+          if (!cancelled) setSyncStatus('saved');
+        }
+      } catch (err) {
+        console.error('CV cloud hydrate error:', err);
+        cloudHydratedRef.current = true;
+        if (!cancelled) setSyncStatus('error');
+      }
+    };
+
+    hydrateFromCloud();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, scopeKey]);
 
   const activeResume = useMemo(() => {
     return (
@@ -48,24 +160,46 @@ const CVBuilder = () => {
     );
   }, [workspace]);
 
+  const scheduleCloudSave = useCallback(
+    (record) => {
+      if (!isAuthenticated || !cloudHydratedRef.current || !record) return;
+      setSyncStatus('saving');
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        saveResumeToCloud(record);
+      }, 900);
+    },
+    [isAuthenticated, saveResumeToCloud]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
   const atsAnalysis = useMemo(
     () => analyzeResumeAts(activeResume.data, activeResume.templateId),
     [activeResume.data, activeResume.templateId]
   );
 
   const patchActiveResume = (updater) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      resumes: prev.resumes.map((r) =>
-        r.id === prev.activeId
-          ? {
-              ...r,
-              ...(typeof updater === 'function' ? updater(r) : updater),
-              updatedAt: new Date().toISOString(),
-            }
-          : r
-      ),
-    }));
+    let updatedRecord = null;
+    setWorkspace((prev) => {
+      const nextResumes = prev.resumes.map((r) => {
+        if (r.id !== prev.activeId) return r;
+        updatedRecord = {
+          ...r,
+          ...(typeof updater === 'function' ? updater(r) : updater),
+          updatedAt: new Date().toISOString(),
+        };
+        return updatedRecord;
+      });
+      return { ...prev, resumes: nextResumes };
+    });
+    if (updatedRecord) {
+      scheduleCloudSave(updatedRecord);
+    }
   };
 
   const handleUpdateData = (nextData) => {
@@ -105,7 +239,6 @@ const CVBuilder = () => {
 
   const handleCreateBlank = () => {
     const blank = createBlankResumeData();
-    // Pre-fill logged-in CSCORP member details if available
     if (user) {
       const fullName = user.firstName
         ? `${user.firstName} ${user.lastName || ''}`.trim()
@@ -125,6 +258,7 @@ const CVBuilder = () => {
       resumes: [rec, ...prev.resumes],
       activeId: rec.id,
     }));
+    saveResumeToCloud(rec);
     setStudioMode('content');
     setActiveView('studio');
   };
@@ -142,9 +276,10 @@ const CVBuilder = () => {
       resumes: [copy, ...prev.resumes],
       activeId: copy.id,
     }));
+    saveResumeToCloud(copy);
   };
 
-  const handleDeleteResume = (id) => {
+  const handleDeleteResume = async (id) => {
     setWorkspace((prev) => {
       const remaining = prev.resumes.filter((r) => r.id !== id);
       if (remaining.length === 0) return prev;
@@ -153,6 +288,17 @@ const CVBuilder = () => {
         activeId: prev.activeId === id ? remaining[0].id : prev.activeId,
       };
     });
+
+    if (isAuthenticated) {
+      try {
+        await fetch(`${API_BASE_URL}/api/cv-builder/resumes/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: getAuthHeaders(),
+        });
+      } catch (err) {
+        console.error('CV cloud delete error:', err);
+      }
+    }
   };
 
   const handleLoadSampleProfile = (profileKey) => {
@@ -175,6 +321,7 @@ const CVBuilder = () => {
       resumes: [rec, ...prev.resumes],
       activeId: rec.id,
     }));
+    saveResumeToCloud(rec);
     setStudioMode('content');
     setActiveView('studio');
   };
@@ -190,6 +337,50 @@ const CVBuilder = () => {
     setTimeout(() => {
       document.title = origTitle;
     }, 500);
+  };
+
+  const renderSyncBadge = () => {
+    if (!isAuthenticated || syncStatus === 'guest') {
+      return (
+        <span
+          title="Saved in this browser. Sign in to CSCORP to auto-sync across devices."
+          className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-100 border border-zinc-200 text-[10.5px] font-bold text-zinc-600"
+        >
+          <CloudOff size={12} />
+          <span>Local</span>
+        </span>
+      );
+    }
+    if (syncStatus === 'loading' || syncStatus === 'saving') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[10.5px] font-bold text-amber-700">
+          <Loader2 size={12} className="animate-spin" />
+          <span className="hidden xs:inline">{syncStatus === 'loading' ? 'Syncing...' : 'Saving...'}</span>
+        </span>
+      );
+    }
+    if (syncStatus === 'error') {
+      return (
+        <button
+          type="button"
+          onClick={() => saveResumeToCloud(activeResume)}
+          title="Cloud sync failed — click to retry"
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-[10.5px] font-bold text-red-700 hover:bg-red-100"
+        >
+          <CloudOff size={12} />
+          <span className="hidden xs:inline">Retry Sync</span>
+        </button>
+      );
+    }
+    return (
+      <span
+        title="Automatically saved to your CSCORP cloud account"
+        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[10.5px] font-bold text-emerald-700"
+      >
+        <Cloud size={12} />
+        <span className="hidden sm:inline">Cloud Saved</span>
+      </span>
+    );
   };
 
   const SubToolbar = (
@@ -236,6 +427,8 @@ const CVBuilder = () => {
 
         {/* Right Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {renderSyncBadge()}
+
           <button
             type="button"
             onClick={() => setSavedModalOpen(true)}
@@ -348,6 +541,7 @@ const CVBuilder = () => {
           onClose={() => setSavedModalOpen(false)}
           resumes={workspace.resumes}
           activeId={workspace.activeId}
+          isCloudSynced={isAuthenticated}
           onSelectResume={(id) => setWorkspace((prev) => ({ ...prev, activeId: id }))}
           onCreateBlank={handleCreateBlank}
           onDuplicateResume={handleDuplicateResume}

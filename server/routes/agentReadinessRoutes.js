@@ -58,6 +58,8 @@ const EXACT_SPA_ROUTES = new Set([
     '/khatakit',
     '/cslocker',
     '/store',
+    '/cv-builder',
+    '/cvbuilder',
     '/privacy-policy',
     '/privacy',
     '/terms'

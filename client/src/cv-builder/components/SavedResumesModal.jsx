@@ -18,6 +18,7 @@ const SavedResumesModal = ({
   onClose,
   resumes,
   activeId,
+  isCloudSynced = false,
   onSelectResume,
   onCreateBlank,
   onDuplicateResume,
@@ -110,7 +111,9 @@ const SavedResumesModal = ({
           {/* Saved Drafts List */}
           <div className="space-y-2.5">
             <h4 className="text-xs font-extrabold uppercase tracking-wider text-zinc-500">
-              Saved on This Device ({resumes.length})
+              {isCloudSynced
+                ? `Synced to Your CSCORP Cloud Account (${resumes.length})`
+                : `Saved on This Device (${resumes.length}) • Sign in for Cloud Sync`}
             </h4>
             <div className="space-y-2">
               {resumes.map((r) => {

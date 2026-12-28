@@ -14,6 +14,7 @@ import User from './models/User.js';
 import khatakitRoutes from './routes/khatakitRoutes.js';
 import cslockerRoutes from './routes/cslockerRoutes.js';
 import storeRoutes from './routes/storeRoutes.js';
+import cvBuilderRoutes from './routes/cvBuilderRoutes.js';
 import agentReadinessRoutes, {
     attachAgentLinkHeaders,
     prefersMarkdown,
@@ -1603,6 +1604,11 @@ app.use(['/api/cslocker', '/cslocker'], cslockerRoutes);
 // CS STORE DIGITAL SERVICES & ORDER MANAGEMENT API (/api/store)
 // ==========================================================
 app.use('/api/store', storeRoutes);
+
+// ==========================================================
+// CHAUDHARY CV BUILDER CLOUD PERSISTENCE API (/api/cv-builder)
+// ==========================================================
+app.use('/api/cv-builder', cvBuilderRoutes);
 
 // ==========================================================
 // SPA FALLBACK (Known routes only) + REAL HTTP 404 FOR MISSING PAGES
