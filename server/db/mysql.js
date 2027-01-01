@@ -217,7 +217,7 @@ const SCHEMA_STATEMENTS = [
         id VARCHAR(64) NOT NULL PRIMARY KEY,
         user_id VARCHAR(191) NOT NULL,
         month VARCHAR(16) NOT NULL,
-        item_type ENUM('emi', 'fixed', 'card_bill') NOT NULL,
+        item_type ENUM('emi', 'fixed', 'card_bill', 'sip') NOT NULL,
         item_id VARCHAR(64) NOT NULL,
         paid_amount DOUBLE NOT NULL DEFAULT 0,
         is_paid TINYINT(1) NOT NULL DEFAULT 0,
@@ -447,6 +447,11 @@ export const initMySQL = async () => {
                 if (!Array.isArray(spVisCols) || spVisCols.length === 0) {
                     await conn.query("ALTER TABLE store_products ADD COLUMN visibility ENUM('active', 'coming_soon', 'hidden') NOT NULL DEFAULT 'active' AFTER is_active");
                     await conn.query("UPDATE store_products SET visibility = 'hidden' WHERE is_active = 0");
+                }
+                // Ensure KhataKit monthly payments support SIP / RD checklist items on pre-existing tables
+                const [kkItemTypeCols] = await conn.query("SHOW COLUMNS FROM khatakit_monthly_payments LIKE 'item_type'");
+                if (Array.isArray(kkItemTypeCols) && kkItemTypeCols[0] && !String(kkItemTypeCols[0].Type || '').includes("'sip'")) {
+                    await conn.query("ALTER TABLE khatakit_monthly_payments MODIFY COLUMN item_type ENUM('emi', 'fixed', 'card_bill', 'sip') NOT NULL");
                 }
                 const [soBillingCols] = await conn.query("SHOW COLUMNS FROM store_orders LIKE 'billing_cycle'");
                 if (!Array.isArray(soBillingCols) || soBillingCols.length === 0) {

@@ -718,7 +718,8 @@ const KhataKit = () => {
                     paid_amount: Number(amount) || 0
                 })
             });
-            showToastMsg(isPaid ? 'Marked as Paid! ✓' : 'Marked as Unpaid');
+            const invNote = itemType === 'sip' ? ' • Investment updated 📈' : '';
+            showToastMsg(isPaid ? `Marked as Paid! ✓${invNote}` : `Marked as Unpaid${invNote}`);
             await loadDashboard();
         } catch (err) {
             showToastMsg('Error updating payment: ' + err.message);
@@ -905,6 +906,7 @@ const KhataKit = () => {
         if (checklistFilter === 'paid') return item.is_paid;
         if (checklistFilter === 'emi') return item.item_type === 'emi';
         if (checklistFilter === 'fixed') return item.item_type === 'fixed';
+        if (checklistFilter === 'sip') return item.item_type === 'sip' || Boolean(item.investment_id);
         return true;
     });
 
@@ -1492,7 +1494,7 @@ const KhataKit = () => {
                         <div className="kk-panel-header wrap-gap">
                             <div>
                                 <h2 className="kk-panel-title">✅ Monthly Payment Checklist — {formatMonthDisplay(selectedMonth)}</h2>
-                                <p className="kk-panel-subtitle">Track every EMI, Room Rent, Insurance Premium &amp; Utility Bill due this month</p>
+                                <p className="kk-panel-subtitle">Track every EMI, SIP / RD, Room Rent, Insurance Premium &amp; Utility Bill due this month</p>
                             </div>
                             <div className="kk-filter-pills">
                                 {[
@@ -1500,7 +1502,8 @@ const KhataKit = () => {
                                     { id: 'unpaid', label: 'Unpaid' },
                                     { id: 'paid', label: 'Paid' },
                                     { id: 'emi', label: 'EMIs Only' },
-                                    { id: 'fixed', label: 'Fixed Bills (Rent/Insurance)' }
+                                    { id: 'fixed', label: 'Fixed Bills (Rent/Insurance)' },
+                                    { id: 'sip', label: 'SIP / RD' }
                                 ].map(pill => (
                                     <button
                                         key={pill.id}
@@ -2852,6 +2855,7 @@ const KhataKit = () => {
                                         <option value="Mutual Fund / SIP">Mutual Fund / SIP</option>
                                         <option value="Stocks / Equity">Stocks / Equity</option>
                                         <option value="Fixed Deposit (FD)">Fixed Deposit (FD)</option>
+                                        <option value="Recurring Deposit (RD)">Recurring Deposit (RD)</option>
                                         <option value="PPF / EPF / NPS">PPF / EPF / NPS</option>
                                         <option value="Gold / Silver">Gold / Silver</option>
                                         <option value="Real Estate / Crypto">Real Estate / Crypto</option>

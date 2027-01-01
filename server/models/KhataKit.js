@@ -139,7 +139,7 @@ const khataKitInvestmentSchema = new mongoose.Schema({
 const khataKitMonthlyPaymentSchema = new mongoose.Schema({
     user_id: { type: String, required: true, index: true, trim: true },
     month: { type: String, required: true },
-    item_type: { type: String, required: true, enum: ['emi', 'fixed', 'card_bill'] },
+    item_type: { type: String, required: true, enum: ['emi', 'fixed', 'card_bill', 'sip'] },
     item_id: { type: String, required: true },
     paid_amount: { type: Number, required: true, default: 0 },
     is_paid: { type: Boolean, default: false },

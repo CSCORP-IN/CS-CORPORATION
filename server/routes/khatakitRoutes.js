@@ -131,6 +131,138 @@ function getMonthlyEquivalent(expense) {
     return amt;
 }
 
+// ---------------------------------------------------------------------------
+// SIP / RD helpers
+// ---------------------------------------------------------------------------
+const INV_SYNC_TAG = '[inv-synced]';
+const NON_MONTHLY_MODES = ['One-Time (Lump Sum)', 'Quarterly', 'Yearly'];
+
+function isRDInvestment(inv) {
+    const txt = `${inv?.asset_type || ''} ${inv?.investment_mode || ''}`;
+    return /\bRD\b|recurring/i.test(txt);
+}
+
+// Active investment that needs a monthly contribution (SIP or Recurring Deposit)
+function isRecurringMonthlyInvestment(inv) {
+    if (!inv || inv.status !== 'active') return false;
+    const mode = String(inv.investment_mode || '');
+    if (mode === 'SIP (Monthly)' || /\bRD\b|recurring/i.test(mode)) return true;
+    return isRDInvestment(inv) && !NON_MONTHLY_MODES.includes(mode);
+}
+
+// SIP/RD counts for a month only once its start date has been reached
+function hasInvestmentStarted(inv, targetMonth) {
+    const sd = String(inv?.start_date || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(sd)) return true;
+    return monthsDiff(sd, targetMonth) >= 0;
+}
+
+async function getPaymentRecord(userId, month, itemType, itemId) {
+    try {
+        if (isMySQLConnected()) {
+            const [rows] = await getPool().execute(
+                'SELECT is_paid, paid_amount, notes FROM khatakit_monthly_payments WHERE user_id = ? AND month = ? AND item_type = ? AND item_id = ? LIMIT 1',
+                [userId, month, itemType, String(itemId)]
+            );
+            return rows[0] || null;
+        }
+        if (isMongoConnected()) {
+            return await KhataKitMonthlyPayment.findOne({ user_id: userId, month, item_type: itemType, item_id: String(itemId) }).lean();
+        }
+        const userStore = getUserFallback(userId);
+        return userStore.monthly_payments.find(
+            p => p.month === month && p.item_type === itemType && String(p.item_id) === String(itemId)
+        ) || null;
+    } catch {
+        return null;
+    }
+}
+
+async function getFixedInvestmentId(userId, fixedId) {
+    try {
+        if (isMySQLConnected()) {
+            const [rows] = await getPool().execute(
+                'SELECT investment_id FROM khatakit_fixed_expenses WHERE id = ? AND user_id = ? LIMIT 1',
+                [String(fixedId), userId]
+            );
+            return rows[0]?.investment_id ? String(rows[0].investment_id) : null;
+        }
+        if (isMongoConnected()) {
+            const doc = await KhataKitFixedExpense.findOne({ _id: fixedId, user_id: userId }).lean();
+            return doc?.investment_id ? String(doc.investment_id) : null;
+        }
+        const userStore = getUserFallback(userId);
+        const fx = userStore.fixed_expenses.find(f => String(f.id) === String(fixedId));
+        return fx?.investment_id ? String(fx.investment_id) : null;
+    } catch {
+        return null;
+    }
+}
+
+// Add (or subtract) a contribution to an investment's invested amount & current value
+async function adjustInvestmentInvested(userId, investmentId, delta) {
+    if (!investmentId || !delta) return;
+    const compute = (inv) => {
+        const ti = Number(inv.total_invested) || 0;
+        const cv = Number(inv.current_value) || 0;
+        const newInvested = Math.max(0, ti + delta);
+        const newCurrent = cv > 0 ? Math.max(0, cv + delta) : newInvested;
+        return { total_invested: newInvested, current_value: newCurrent };
+    };
+    try {
+        if (isMySQLConnected()) {
+            const pool = getPool();
+            const [rows] = await pool.execute(
+                'SELECT total_invested, current_value FROM khatakit_investments WHERE id = ? AND user_id = ? LIMIT 1',
+                [String(investmentId), userId]
+            );
+            if (!rows[0]) return;
+            const next = compute(rows[0]);
+            await pool.execute(
+                'UPDATE khatakit_investments SET total_invested = ?, current_value = ? WHERE id = ? AND user_id = ?',
+                [next.total_invested, next.current_value, String(investmentId), userId]
+            );
+        } else if (isMongoConnected()) {
+            const doc = await KhataKitInvestment.findOne({ _id: investmentId, user_id: userId }).lean();
+            if (!doc) return;
+            await KhataKitInvestment.updateOne({ _id: investmentId, user_id: userId }, { $set: compute(doc) });
+        } else {
+            const userStore = getUserFallback(userId);
+            const idx = (userStore.investments || []).findIndex(x => String(x.id) === String(investmentId));
+            if (idx === -1) return;
+            userStore.investments[idx] = { ...userStore.investments[idx], ...compute(userStore.investments[idx]) };
+            saveLocalStore();
+        }
+    } catch (err) {
+        console.error('KhataKit investment sync error:', err.message);
+    }
+}
+
+// Work out how a payment toggle should change the linked investment (idempotent via INV_SYNC_TAG)
+async function prepareInvestmentSync(userId, month, itemType, itemId, isPaid, paidAmount, notes, knownInvestmentId) {
+    let invId = null;
+    if (itemType === 'sip') invId = String(itemId);
+    else if (itemType === 'fixed') {
+        invId = knownInvestmentId !== undefined ? knownInvestmentId : await getFixedInvestmentId(userId, itemId);
+    }
+    const rawNotes = String(notes || '');
+    if (!invId) return { notes: rawNotes, apply: async () => {} };
+
+    const cleanNotes = rawNotes.replace(INV_SYNC_TAG, '').trim();
+    const prev = await getPaymentRecord(userId, month, itemType, itemId);
+    const prevContribution = prev && Boolean(prev.is_paid) && String(prev.notes || '').includes(INV_SYNC_TAG)
+        ? Number(prev.paid_amount) || 0
+        : 0;
+    const newContribution = isPaid ? (Number(paidAmount) || 0) : 0;
+    const delta = newContribution - prevContribution;
+    return {
+        notes: isPaid ? `${cleanNotes} ${INV_SYNC_TAG}`.trim() : cleanNotes,
+        apply: async () => {
+            if (delta !== 0) await adjustInvestmentInvested(userId, invId, delta);
+        }
+    };
+}
+
 // Ensure default settings exist for the user (no dummy data by default)
 async function ensureUserSettings(userId) {
     if (isMySQLConnected()) {
@@ -485,8 +617,6 @@ async function buildMonthPayload(userId, selectedMonth) {
         });
     }
 
-    checklist.sort((a, b) => a.due_day - b.due_day || a.title.localeCompare(b.title));
-
     const enrichedInvestments = (investmentsRaw || []).map(inv => {
         const invested = Number(inv.total_invested) || 0;
         const currVal = inv.current_value !== undefined && Number(inv.current_value) > 0
@@ -511,25 +641,60 @@ async function buildMonthPayload(userId, selectedMonth) {
     const totalPortfolioGainPct = totalPortfolioInvested > 0
         ? Number(((totalPortfolioGain / totalPortfolioInvested) * 100).toFixed(1))
         : 0;
-    const activeMonthlySips = enrichedInvestments.filter(
-        i => i.status === 'active' && i.investment_mode === 'SIP (Monthly)'
-    );
+    const activeMonthlySips = enrichedInvestments.filter(isRecurringMonthlyInvestment);
     const totalMonthlySip = activeMonthlySips.reduce(
         (s, i) => s + (Number(i.monthly_sip_amount) || 0),
         0
     );
 
     // Avoid double-counting any SIP that is already linked to a fixed expense due in a given month
-    const getUnlinkedSipTotalForMonth = (dueFixedList) => {
+    const getUnlinkedSipsForMonth = (dueFixedList, m) => {
         const linkedInvIds = new Set(
             dueFixedList
                 .filter(f => f.investment_id)
                 .map(f => String(f.investment_id))
         );
-        return activeMonthlySips
-            .filter(inv => !linkedInvIds.has(String(inv.id)))
-            .reduce((s, inv) => s + (Number(inv.monthly_sip_amount) || 0), 0);
+        return activeMonthlySips.filter(inv =>
+            !linkedInvIds.has(String(inv.id)) &&
+            hasInvestmentStarted(inv, m) &&
+            (Number(inv.monthly_sip_amount) || 0) > 0
+        );
     };
+    const getUnlinkedSipTotalForMonth = (dueFixedList, m) => getUnlinkedSipsForMonth(dueFixedList, m)
+        .reduce((s, inv) => s + (Number(inv.monthly_sip_amount) || 0), 0);
+
+    // Add SIP / RD instalments (not already covered by a linked fixed bill) to the checklist
+    const dueFixedForChecklist = fixedExpenses.filter(f => f.is_due_this_month);
+    for (const inv of getUnlinkedSipsForMonth(dueFixedForChecklist, selectedMonth)) {
+        const payRecord = paymentMap.get(`sip:${inv.id}`);
+        const expected = Number(inv.monthly_sip_amount) || 0;
+        const isRD = isRDInvestment(inv);
+        checklist.push({
+            uid: `sip:${inv.id}`,
+            item_type: 'sip',
+            item_id: inv.id,
+            title: inv.title,
+            subtitle: `${isRD ? 'Recurring Deposit' : 'Monthly SIP'} • ${inv.asset_type || 'Investment'}`,
+            category: isRD ? 'Investments / RD' : 'Investments / SIP',
+            investment_id: inv.id,
+            investment_title: inv.title,
+            card_id: null,
+            card_name: inv.platform || (isRD ? 'RD' : 'SIP'),
+            card_color: '#10b981',
+            due_day: Number(inv.sip_day) || 5,
+            expected_amount: expected,
+            amount: payRecord ? Number(payRecord.paid_amount) : expected,
+            is_paid: payRecord ? Boolean(payRecord.is_paid) : false,
+            paid_date: payRecord ? payRecord.paid_date : '',
+            auto_pay: false,
+            badge: isRD ? 'RD • monthly' : 'SIP • monthly'
+        });
+    }
+    const sipChecklistTotal = checklist
+        .filter(c => c.item_type === 'sip')
+        .reduce((s, c) => s + (Number(c.amount) || 0), 0);
+
+    checklist.sort((a, b) => a.due_day - b.due_day || a.title.localeCompare(b.title));
 
     // Compute 6-month projection (from selectedMonth to +5 months)
     const projection = [];
@@ -555,7 +720,7 @@ async function buildMonthPayload(userId, selectedMonth) {
         const mSpends = i === 0
             ? spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0)
             : 0;
-        const mSipTotal = getUnlinkedSipTotalForMonth(mDueFixed);
+        const mSipTotal = i === 0 ? sipChecklistTotal : getUnlinkedSipTotalForMonth(mDueFixed, m);
 
         projection.push({
             month: m,
@@ -571,7 +736,7 @@ async function buildMonthPayload(userId, selectedMonth) {
     const dueFixedThisMonth = fixedExpenses.filter(f => f.is_due_this_month);
     const totalFixedOutflow = dueFixedThisMonth.reduce((s, f) => s + Number(f.paid_amount_this_month), 0);
     const totalVariableSpends = spendsRaw.reduce((s, sp) => s + Number(sp.amount), 0);
-    const totalSipOutflow = getUnlinkedSipTotalForMonth(dueFixedThisMonth);
+    const totalSipOutflow = sipChecklistTotal;
     const totalMonthlyOutflow = totalEmiOutflow + totalFixedOutflow + totalVariableSpends + totalSipOutflow;
 
     const totalOneTimeIncome = (incomesRaw || []).reduce((s, inc) => s + (Number(inc.amount) || 0), 0);
@@ -1322,11 +1487,16 @@ router.delete('/investments/:id', async (req, res) => {
         const { id } = req.params;
         if (isMySQLConnected()) {
             await getPool().execute('DELETE FROM khatakit_investments WHERE id = ? AND user_id = ?', [String(id), userId]);
+            await getPool().execute("DELETE FROM khatakit_monthly_payments WHERE user_id = ? AND item_type = 'sip' AND item_id = ?", [userId, String(id)]);
         } else if (isMongoConnected()) {
             await KhataKitInvestment.findOneAndDelete({ _id: id, user_id: userId });
+            await KhataKitMonthlyPayment.deleteMany({ user_id: userId, item_type: 'sip', item_id: String(id) });
         } else {
             const userStore = getUserFallback(userId);
             userStore.investments = (userStore.investments || []).filter(x => String(x.id) !== String(id));
+            userStore.monthly_payments = userStore.monthly_payments.filter(
+                p => !(p.item_type === 'sip' && String(p.item_id) === String(id))
+            );
             saveLocalStore();
         }
         return res.json({ ok: true });
@@ -1346,7 +1516,14 @@ router.post('/payments/toggle', async (req, res) => {
         const isPaid = Boolean(b.is_paid);
         const paidAmount = Number(b.paid_amount) || 0;
         const paidDate = isPaid ? (b.paid_date || new Date().toISOString().slice(0, 10)) : '';
-        const notes = b.notes || '';
+
+        if (!['emi', 'fixed', 'card_bill', 'sip'].includes(itemType)) {
+            return res.status(400).json({ error: 'Invalid item_type' });
+        }
+
+        // SIP / RD / linked-fixed payments also grow the linked investment
+        const invSync = await prepareInvestmentSync(userId, month, itemType, itemId, isPaid, paidAmount, b.notes || '');
+        const notes = invSync.notes;
 
         if (isMySQLConnected()) {
             await getPool().execute(
@@ -1402,6 +1579,7 @@ router.post('/payments/toggle', async (req, res) => {
             }
             saveLocalStore();
         }
+        await invSync.apply();
         return res.json({ ok: true });
     } catch (err) {
         return res.status(500).json({ error: err.message });
@@ -1483,7 +1661,12 @@ router.post('/payments/pay-card', async (req, res) => {
             await upsertPayment('emi', e.id, e.paid_amount_this_month, 'Card statement payment');
         }
         for (const f of cardSummary.fixed_bills) {
-            await upsertPayment('fixed', f.id, f.paid_amount_this_month, 'Card statement payment');
+            const invSync = await prepareInvestmentSync(
+                userId, month, 'fixed', f.id, isPaid, f.paid_amount_this_month,
+                'Card statement payment', f.investment_id || null
+            );
+            await upsertPayment('fixed', f.id, f.paid_amount_this_month, invSync.notes);
+            await invSync.apply();
         }
         await upsertPayment('card_bill', cardId, cardSummary.statement_total, 'Full card statement');
 
@@ -1742,6 +1925,7 @@ router.post('/backup/import', async (req, res) => {
                     if (p.item_type === 'emi' && emiIdMap.has(mappedItemId)) mappedItemId = emiIdMap.get(mappedItemId);
                     if (p.item_type === 'fixed' && fixedIdMap.has(mappedItemId)) mappedItemId = fixedIdMap.get(mappedItemId);
                     if (p.item_type === 'card_bill' && cardIdMap.has(mappedItemId)) mappedItemId = cardIdMap.get(mappedItemId);
+                    if (p.item_type === 'sip' && invIdMap.has(mappedItemId)) mappedItemId = invIdMap.get(mappedItemId);
 
                     await pool.execute(
                         `INSERT INTO khatakit_monthly_payments (
